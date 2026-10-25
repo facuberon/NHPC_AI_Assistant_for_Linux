@@ -1,17 +1,127 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#161826"/>
-      <stop offset="100%" stop-color="#090a10"/>
+    <!-- Fondo oscuro minimalista -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e2029"/>
+      <stop offset="100%" stop-color="#14161d"/>
     </linearGradient>
-    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#818cf8"/>
-      <stop offset="100%" stop-color="#f43f5e"/>
+
+    <!-- Borde neón cálido naranja a rojo-coral -->
+    <linearGradient id="borderGrad" x1="0%" y1="15%" x2="100%" y2="85%">
+      <stop offset="0%" stop-color="#ff9436"/>
+      <stop offset="50%" stop-color="#f26422"/>
+      <stop offset="100%" stop-color="#e03228"/>
     </linearGradient>
+
+    <!-- Filtro de resplandor exterior (Neon Glow) -->
+    <filter id="neonGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="16" result="blur1"/>
+      <feGaussianBlur stdDeviation="6" result="blur2"/>
+      <feMerge>
+        <feMergeNode in="blur1"/>
+        <feMergeNode in="blur2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
   </defs>
-  <rect x="8" y="8" width="112" height="112" rx="34" fill="url(#bg)" stroke="url(#glow)" stroke-width="4"/>
-  <circle cx="64" cy="64" r="34" fill="#1e2030" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
-  <rect x="49" y="54" width="8" height="16" rx="4" fill="#ffffff"/>
-  <rect x="71" y="54" width="8" height="16" rx="4" fill="#ffffff"/>
-  <path d="M 52 82 Q 64 90 76 82" stroke="#818cf8" stroke-width="4" stroke-linecap="round" fill="none"/>
+
+  <!-- Fondo base -->
+  <rect width="512" height="512" rx="115" fill="#14161d"/>
+
+  <!-- Marco Squircle con resplandor neón -->
+  <rect x="44" y="44" width="424" height="424" rx="96"
+        fill="url(#bgGrad)"
+        stroke="url(#borderGrad)"
+        stroke-width="10"
+        filter="url(#neonGlow)"/>
+
+  <!-- ÁGUILA MINIMALISTA -->
+  <g transform="translate(0, 6)">
+    <!-- Domo superior de la cabeza -->
+    <path d="M 164 176 C 188 102, 324 102, 348 176"
+          fill="none" stroke="#f26422" stroke-width="14" stroke-linecap="round"/>
+
+    <!-- Contorno de plumas laterales e inferiores (Naranja) -->
+    <path d="M 158 196
+             L 132 346
+             L 166 324
+             L 175 292"
+          fill="none" stroke="#f26422" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 171 312
+             L 180 378
+             L 216 338"
+          fill="none" stroke="#f26422" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path d="M 354 196
+             L 380 346
+             L 346 324
+             L 337 292"
+          fill="none" stroke="#f26422" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 341 312
+             L 332 378
+             L 296 338"
+          fill="none" stroke="#f26422" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Líneas de luz crema en las plumas exteriores -->
+    <path d="M 154 268 L 143 332"
+          fill="none" stroke="#f7ead9" stroke-width="12" stroke-linecap="round"/>
+    <path d="M 358 268 L 369 332"
+          fill="none" stroke="#f7ead9" stroke-width="12" stroke-linecap="round"/>
+
+    <!-- Acentos ámbar internos de las plumas -->
+    <path d="M 192 314 Q 189 332 192 346"
+          fill="none" stroke="#f7a44c" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 320 314 Q 323 332 320 346"
+          fill="none" stroke="#f7a44c" stroke-width="10" stroke-linecap="round"/>
+
+    <!-- Pechera central en V (Crema) -->
+    <path d="M 208 320 C 208 354, 232 372, 256 388 C 280 372, 304 354, 304 320"
+          fill="none" stroke="#f7ead9" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Arcos oculares exteriores (Crema) -->
+    <path d="M 181 196 C 171 216, 182 238, 204 242"
+          fill="none" stroke="#f7ead9" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 331 196 C 341 216, 330 238, 308 242"
+          fill="none" stroke="#f7ead9" stroke-width="10" stroke-linecap="round"/>
+
+    <!-- Ojos (Anillo naranja + pupila + brillo) -->
+    <circle cx="204" cy="214" r="18" fill="#161820" stroke="#f26422" stroke-width="10"/>
+    <circle cx="197" cy="210" r="4.5" fill="#f7ead9"/>
+
+    <circle cx="308" cy="214" r="18" fill="#161820" stroke="#f26422" stroke-width="10"/>
+    <circle cx="315" cy="210" r="4.5" fill="#f7ead9"/>
+
+    <!-- Cejas feroces en V (Crema) -->
+    <path d="M 180 184 L 228 206 C 242 192, 270 192, 284 206 L 332 184"
+          fill="none" stroke="#f7ead9" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Mejillas ámbar -->
+    <ellipse cx="177" cy="250" rx="12" ry="7" fill="#f7a44c"/>
+    <ellipse cx="335" cy="250" rx="12" ry="7" fill="#f7a44c"/>
+
+    <!-- Líneas inferiores del pico (Ámbar) -->
+    <path d="M 204 264 C 216 270, 228 278, 236 288"
+          fill="none" stroke="#f7a44c" stroke-width="8" stroke-linecap="round"/>
+    <path d="M 308 264 C 296 270, 284 278, 276 288"
+          fill="none" stroke="#f7a44c" stroke-width="8" stroke-linecap="round"/>
+
+    <!-- Pico ganchudo central (Ámbar dorado) -->
+    <path d="M 256 210
+             C 238 210, 232 228, 226 244
+             C 220 256, 200 256, 200 262
+             C 200 266, 224 268, 236 278
+             C 246 286, 251 302, 256 312
+             C 261 302, 266 286, 276 278
+             C 288 268, 312 266, 312 262
+             C 312 256, 292 256, 286 244
+             C 280 228, 274 210, 256 210 Z"
+          fill="#f7a44c"/>
+
+    <!-- Fosas nasales del pico -->
+    <ellipse cx="241" cy="233" rx="3.8" ry="6.5" transform="rotate(18 241 233)" fill="#161820"/>
+    <ellipse cx="271" cy="233" rx="3.8" ry="6.5" transform="rotate(-18 271 233)" fill="#161820"/>
+
+    <!-- Línea central de luz en el pico (Crema) -->
+    <line x1="256" y1="228" x2="256" y2="288" stroke="#f7ead9" stroke-width="6.5" stroke-linecap="round"/>
+  </g>
 </svg>

@@ -47,12 +47,12 @@ Los asistentes de voz comerciales convencionales (*Siri, Google Assistant, Alexa
   - Intercepción inmediata de comandos de riesgo (`rm -rf /`, formateo de particiones, manipulación de `/boot` o `/etc`).
   - Salida restringida: si la orden no mapea un comando de sistema confiable, retorna `CANCELAR` sin efectos secundarios.
 
-### 4. Experiencia de Usuario Tipo "Dynamic Island" (Inspirada en Coucou)
+### 4. Experiencia de Usuario Minimalista Tipo "Dynamic Island"
 - Renderizado híbrido de baja latencia sobre **GTK 4 + WebKit 6.0** en ventana sin bordes y con transparencia real sobre Wayland.
 - **Modo Dual Fluido:**
-  - **Modo Píldora Compacta (Coucou Pill):** Cápsula flotante minimalista con el avatar expresivo *Mochi*, estado en vivo y disparo de voz en un clic.
+  - **Modo Píldora Compacta:** Cápsula flotante minimalista con el avatar interactivo de águila animada, estado en vivo y disparo de voz en un clic.
   - **Modo Isla Expandida:** Ecualizador de ondas en tiempo real, píldoras de acción rápida en 1 clic (`🔊 Volumen`, `⏯️ Media`, `💻 Terminal`, `📁 Archivos`), pestañas *inline* sin ventanas emergentes y soporte para hablar con la **Barra Espaciadora**.
-- Feedback multi-sensorial: resplandor ambiental dinámico según el estado de inferencia, notificaciones D-Bus (`notify-send`) y síntesis de voz offline (`espeak-ng`).
+- Feedback multi-sensorial: resplandor ambiental cálido según el estado de inferencia, notificaciones D-Bus (`notify-send`) y síntesis de voz offline (`espeak-ng`).
 
 ---
 
@@ -119,40 +119,6 @@ Pipeline End-to-End Latency
 ```
 
 > **Conclusión:** La respuesta total se completa en aproximadamente **~1 segundo**, permitiendo una experiencia conversacional y de control prácticamente en tiempo real.
-
----
-
-## 🖥️ Interfaz de Usuario (Coucou-Style Dynamic Island)
-
-<div align="center">
-  
-```
-   MODO PÍLDORA COMPACTA (Floating Pill)
-  ╭──────────────────────────────────────────────────────╮
-  │  ( • • )  No Hands · Listo                [🎙️] [⌄]  │
-  ╰──────────────────────────────────────────────────────╯
-
-   MODO ISLA EXPANDIDA (Dynamic Island HUD)
-  ╭──────────────────────────────────────────────────────╮
-  │  ( • • )  No Hands  ───           [✨] [🕒] [⚙️] [—] │
-  │           Fedora Workstation · En línea              │
-  │  ╭────────────────────────────────────────────────╮  │
-  │  │  🎙️ Escuchando tu voz...    ılılı  [ ⏹️ Listo ] │  │
-  │  │  Di tu orden o presiona Espacio                │  │
-  │  ╰────────────────────────────────────────────────╯  │
-  │  ╭────────────────────────────────────────────────╮  │
-  │  │  «Sube el volumen al 70%»        ✅ Ejecutado  │  │
-  │  │  [ wpctl set-volume @DEFAULT... 70% ] [📋] [▶] │  │
-  │  ╰────────────────────────────────────────────────╯  │
-  │  ACCIONES RÁPIDAS · 1 CLIC                           │
-  │  (🔊 Vol +) (🔉 Vol -) (⏯️ Media) (💻 Term) (📁 Arch)│
-  │                                                      │
-  │  ╭────────────────────────────────────────────────╮  │
-  │  │  Escribe una orden o presiona Espacio...   [↵] │  │
-  │  ╰────────────────────────────────────────────────╯  │
-  ╰──────────────────────────────────────────────────────╯
-```
-</div>
 
 ---
 
