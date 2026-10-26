@@ -4,6 +4,12 @@ set -e
 
 REAL_SCRIPT="$(readlink -f "${BASH_SOURCE[0]}")"
 APP_DIR="$(cd "$(dirname "$REAL_SCRIPT")" && pwd)"
+
+# Si se invoca desde dentro de un entorno Flatpak (ej. IDE), delegar al sistema anfitrión
+if [ -f /.flatpak-info ] && command -v flatpak-spawn >/dev/null 2>&1; then
+    exec flatpak-spawn --host "$REAL_SCRIPT" "$@"
+fi
+
 VENV_DIR="${NOHANDSPC_VENV:-$HOME/.local/share/nohandspc/venv}"
 
 # Si existe un .venv local en la carpeta del proyecto, usarlo preferentemente
