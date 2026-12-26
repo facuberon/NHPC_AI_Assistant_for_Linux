@@ -1,122 +1,184 @@
-import os
-import sys
-import wave
-import time
+"""Núcleo de No Hands PC: audio PipeWire/ALSA, Faster-Whisper local, proveedores IA, seguridad y consumo."""
+
+from __future__ import annotations
+
 import json
-import signal
+import os
 import subprocess
 import threading
-import numpy as np
+import time
+import wave
 from pathlib import Path
+from typing import Any
 
-# Carga de configuración (prioriza ~/.config/nohandspc/config.json para instalaciones del sistema)
+from providers import (
+    PROVIDER_META,
+    check_all_providers,
+    check_provider_status,
+    fetch_provider_quota,
+    generate_command,
+    launch_native_voice,
+    launch_provider_login,
+    list_provider_models,
+    logout_provider,
+)
+from system_env import build_system_prompt, detect_linux_env, validate_command
+from usage_store import UsageStore
+
 USER_CONFIG_DIR = Path.home() / ".config" / "nohandspc"
 USER_CONFIG_PATH = USER_CONFIG_DIR / "config.json"
-LOCAL_CONFIG_PATH = Path(__file__).parent / "config.json"
 
-DEFAULT_CONFIG = {
+DEFAULT_CONFIG: dict[str, Any] = {
+    "onboarding_done": False,
+    "provider": "antigravity",
+    "model_antigravity": "",
+    "model_claude": "",
+    "model_codex": "",
+    "model_local": "gemma4:latest",
     "ollama_url": "http://localhost:11434/api/generate",
+    "lmstudio_url": "http://localhost:1234/v1/chat/completions",
     "ollama_model": "gemma4:latest",
     "whisper_model": "base",
     "whisper_language": "es",
     "enable_tts": False,
     "enable_notifications": True,
-    "enable_handy_bridge": True,
-    "handy_port": 5000,
-    "custom_shortcut": "<Super>v"
+    "enable_live_notifications": True,
+    "enable_tray_icon": True,
+    "custom_shortcut": "<Super>v",
 }
 
-def load_config():
-    for path in (USER_CONFIG_PATH, LOCAL_CONFIG_PATH):
-        if path.exists():
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-                    return {**DEFAULT_CONFIG, **cfg}
-            except Exception as e:
-                print(f"Error cargando {path}: {e}")
+
+def load_config() -> dict[str, Any]:
+    if USER_CONFIG_PATH.exists():
+        try:
+            cfg = json.loads(USER_CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict):
+                merged = {**DEFAULT_CONFIG, **cfg}
+                if not merged.get("model_local") and merged.get("ollama_model"):
+                    merged["model_local"] = merged["ollama_model"]
+                return merged
+        except Exception as e:
+            print(f"Error cargando {USER_CONFIG_PATH}: {e}")
     return DEFAULT_CONFIG.copy()
 
-def save_config(cfg):
+
+def save_config(cfg: dict[str, Any]) -> None:
     try:
         USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        with open(USER_CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
+        tmp = USER_CONFIG_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, USER_CONFIG_PATH)
     except Exception as e:
         print(f"Error guardando configuración en {USER_CONFIG_PATH}: {e}")
 
-# Prompt especializado para Fedora Workstation (GNOME / Wayland / PipeWire)
-FEDORA_SYSTEM_PROMPT = """Eres un asistente de automatización y control del sistema por voz exclusivo para Linux Fedora Workstation (entorno GNOME con Wayland y PipeWire).
-El usuario te ha dado esta orden: "{user_text}"
-
-Tu única misión es traducir esta orden a un único comando ejecutable de Bash para Fedora.
-
-Comandos y herramientas del sistema en Fedora Workstation:
-- Control de audio y volumen (PipeWire / WirePlumber):
-  * Subir volumen: wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
-  * Bajar volumen: wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
-  * Volumen específico: wpctl set-volume @DEFAULT_AUDIO_SINK@ 50%
-  * Silenciar/Desmutear: wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
-- Reproducción multimedia:
-  * Pausar o reanudar reproducción: playerctl play-pause
-  * Siguiente pista: playerctl next
-  * Pista anterior: playerctl previous
-- Aplicaciones habituales en Fedora Workstation (recuerda añadir '&' para abrirlas en segundo plano):
-  * Terminal: ptyxis &
-  * Gestor de archivos (Nautilus): nautilus &
-  * Abrir carpetas de usuario: nautilus "$HOME/Descargas" & (o $HOME/Documentos, $HOME/Imágenes, etc.)
-  * Abrir URLs o sitios web: xdg-open "https://..." &
-  * Navegador: flatpak run com.brave.Browser &  o  xdg-open "https://google.com" &
-  * Editor de texto GNOME: gnome-text-editor &
-  * Monitor del sistema: gnome-system-monitor &
-  * Centro de control / Configuración: gnome-control-center &
-  * Calculadora: gnome-calculator &
-  * Captura de pantalla interactiva: gnome-screenshot -i &
-- Estado del sistema y sesión:
-  * Bloquear pantalla: loginctl lock-session
-  * Suspender equipo: systemctl suspend
-- Notificaciones:
-  * notify-send "Título" "Mensaje"
-
-Reglas críticas de formato:
-1. Usa siempre variables de entorno de Linux ($HOME, ~).
-2. Responde ÚNICAMENTE con el comando Bash exacto.
-3. NO incluyas explicaciones, NO uses markdown, NO uses bloques de código (```), NO pongas comillas al inicio ni al final de la respuesta.
-4. Si la orden abre una aplicación gráfica, añade ' &' al final.
-5. Si la orden es una conversación sin acción concreta en el sistema, no se comprende, o solicita algo destructivo o peligroso (ej: borrar /, formatear discos, borrar carpetas de usuario con rm -rf), responde ÚNICAMENTE con la palabra: CANCELAR
-"""
 
 class AssistantEngine:
     def __init__(self):
         self.config = load_config()
+        self.env = detect_linux_env()
+        self.usage_store = UsageStore()
         self.whisper_model = None
+        self._loaded_whisper_name = ""
         self.is_recording = False
-        self.record_proc = None
-        self.current_wav = "/tmp/no_hands_pc_record.wav"
+        self.record_started_at = 0.0
+        self.record_proc: subprocess.Popen | None = None
+        self.current_wav = f"/tmp/no_hands_pc_record_{os.getuid()}.wav"
         self._model_lock = threading.Lock()
+        self._worker_proc: subprocess.Popen | None = None
+        self._worker_lock = threading.Lock()
+
+    def _whisper_worker_python(self) -> str | None:
+        candidates = [
+            Path.home() / ".local" / "share" / "nohandspc" / "whisper-venv" / "bin" / "python3",
+            Path.home() / ".local" / "share" / "nohandspc" / "venv" / "bin" / "python3",
+        ]
+        for c in candidates:
+            if c.exists() and os.access(c, os.X_OK):
+                try:
+                    chk = subprocess.run(
+                        [str(c), "-c", "import faster_whisper, numpy"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=4,
+                    )
+                    if chk.returncode == 0:
+                        return str(c)
+                except Exception:
+                    continue
+        return None
+
+    def _transcribe_via_worker(self, wav_file: str, model_name: str, lang: str) -> tuple[str, int]:
+        worker_script = Path(__file__).resolve().parent / "whisper_worker.py"
+        with self._worker_lock:
+            if self._worker_proc is None or self._worker_proc.poll() is not None:
+                py_bin = self._whisper_worker_python()
+                if not py_bin or not worker_script.exists():
+                    print("Aviso: Faster-Whisper no disponible en este Python ni en whisper-venv.")
+                    return "", 0
+                self._worker_proc = subprocess.Popen(
+                    [py_bin, str(worker_script)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+                # Consumir línea inicial {"ready": true}
+                ready_line = self._worker_proc.stdout.readline() if self._worker_proc.stdout else ""
+                if not ready_line:
+                    return "", 0
+
+            payload = json.dumps({"wav": wav_file, "model": model_name, "language": lang})
+            assert self._worker_proc.stdin and self._worker_proc.stdout
+            self._worker_proc.stdin.write(payload + "\n")
+            self._worker_proc.stdin.flush()
+            resp_line = self._worker_proc.stdout.readline()
+            if not resp_line:
+                return "", 0
+            resp = json.loads(resp_line)
+            if not resp.get("ok"):
+                print(f"Error en worker Whisper: {resp.get('error')}")
+            return (resp.get("text") or "").strip(), int(resp.get("ms") or 0)
+
+    def active_provider_id(self) -> str:
+        pid = self.config.get("provider", "antigravity")
+        return pid if pid in PROVIDER_META else "local"
+
+    def active_provider_label(self) -> str:
+        return PROVIDER_META[self.active_provider_id()]["label"]
+
+    def active_model(self, provider_id: str | None = None) -> str:
+        pid = provider_id or self.active_provider_id()
+        val = (self.config.get(f"model_{pid}") or "").strip()
+        if pid == "local" and not val:
+            val = (self.config.get("ollama_model") or "gemma4:latest").strip()
+        return val
 
     def get_whisper(self):
+        target = self.config.get("whisper_model", "base") or "base"
         with self._model_lock:
-            if self.whisper_model is None:
+            if self.whisper_model is None or self._loaded_whisper_name != target:
                 from faster_whisper import WhisperModel
-                model_name = self.config.get("whisper_model", "base")
-                print(f"🎙️ Cargando modelo Whisper ({model_name})...")
-                self.whisper_model = WhisperModel(model_name, device="cpu", compute_type="int8")
+                print(f"🎙️ Cargando modelo Whisper ({target})...")
+                self.whisper_model = WhisperModel(target, device="cpu", compute_type="int8")
+                self._loaded_whisper_name = target
                 print("✅ Modelo Whisper listo.")
             return self.whisper_model
 
-    def start_recording(self):
-        """Inicia la grabación de audio desde el micrófono con pw-record o arecord"""
+    def start_recording(self) -> bool:
+        """Inicia captura de audio (PipeWire pw-record preferido, fallback a arecord)."""
         if self.is_recording:
             return False
 
-        # Asegurar que el micrófono esté desmuteado en PipeWire (útil si el botón físico de Mic tiene gancho ACPI)
+        # Desmutear micrófono si PipeWire está presente
         try:
-            subprocess.run(
-                ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
+            if self.env["audio_backend"] == "pipewire":
+                subprocess.run(
+                    ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
         except Exception:
             pass
 
@@ -126,73 +188,83 @@ class AssistantEngine:
             except OSError:
                 pass
 
-        # Preferir pw-record (nativo de PipeWire en Fedora)
-        try:
-            self.record_proc = subprocess.Popen(
-                ["pw-record", "--channels=1", "--rate=16000", "--format=s16", self.current_wav],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-            self.is_recording = True
-            return True
-        except FileNotFoundError:
-            # Fallback a arecord
+        commands = []
+        if self.env.get("recorder") == "pw-record":
+            commands.append(["pw-record", "--channels=1", "--rate=16000", "--format=s16", self.current_wav])
+        commands.append(["arecord", "-f", "S16_LE", "-r", "16000", "-c", "1", self.current_wav])
+
+        for argv in commands:
             try:
                 self.record_proc = subprocess.Popen(
-                    ["arecord", "-f", "S16_LE", "-r", "16000", "-c", "1", self.current_wav],
+                    argv,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL
+                    stderr=subprocess.DEVNULL,
                 )
                 self.is_recording = True
+                self.record_started_at = time.monotonic()
                 return True
+            except FileNotFoundError:
+                continue
             except Exception as e:
-                print(f"Error al iniciar grabador de audio: {e}")
-                return False
+                print(f"Error al iniciar grabador {argv[0]}: {e}")
+        return False
 
-    def stop_recording(self):
-        """Detiene la grabación y devuelve la ruta del archivo WAV"""
+    def recording_elapsed_seconds(self) -> int:
+        if not self.is_recording or not self.record_started_at:
+            return 0
+        return max(0, int(time.monotonic() - self.record_started_at))
+
+    def stop_recording(self) -> str | None:
         if not self.is_recording or self.record_proc is None:
             return None
 
         self.is_recording = False
+        self.record_started_at = 0.0
+        proc = self.record_proc
+        self.record_proc = None
         try:
-            self.record_proc.terminate()
-            self.record_proc.wait(timeout=2)
+            proc.terminate()
+            proc.wait(timeout=2)
         except Exception:
             try:
-                self.record_proc.kill()
+                proc.kill()
             except Exception:
                 pass
-
-        self.record_proc = None
 
         if os.path.exists(self.current_wav) and os.path.getsize(self.current_wav) > 1000:
             return self.current_wav
         return None
 
-    def transcribe_audio(self, wav_file):
-        """Transcribe el archivo WAV usando faster-whisper en memoria"""
+    def transcribe_audio(self, wav_file: str) -> tuple[str, int]:
+        """Transcribe WAV en memoria con Faster-Whisper (INT8) y borra el temporal inmediatamente."""
         if not wav_file or not os.path.exists(wav_file):
-            return ""
-
+            return "", 0
+        t0 = time.monotonic()
+        model_name = self.config.get("whisper_model", "base") or "base"
+        lang = self.config.get("whisper_language", "es")
         try:
-            # Leer WAV nativamente a float32 numpy array para evitar incompatibilidades de decodificadores
+            try:
+                import numpy as np
+                model = self.get_whisper()
+            except ImportError:
+                return self._transcribe_via_worker(wav_file, model_name, lang)
+
             with wave.open(wav_file, "rb") as wf:
-                framerate = wf.getframerate()
                 frames = wf.readframes(wf.getnframes())
                 audio_np = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-
             if len(audio_np) == 0:
-                return ""
+                return "", 0
 
-            model = self.get_whisper()
-            lang = self.config.get("whisper_language", "es")
-            segments, info = model.transcribe(audio_np, language=lang if lang != "auto" else None, beam_size=1)
-            transcription = " ".join([s.text for s in segments]).strip()
-            return transcription
+            segments, _info = model.transcribe(
+                audio_np,
+                language=lang if lang and lang != "auto" else None,
+                beam_size=1,
+            )
+            text = " ".join(s.text for s in segments).strip()
+            return text, int((time.monotonic() - t0) * 1000)
         except Exception as e:
             print(f"Error en transcripción Whisper: {e}")
-            return ""
+            return "", int((time.monotonic() - t0) * 1000)
         finally:
             if os.path.exists(wav_file):
                 try:
@@ -200,84 +272,122 @@ class AssistantEngine:
                 except OSError:
                     pass
 
-    def ask_llm(self, user_text):
-        """Envía la orden a Ollama / LM Studio para obtener el comando Bash de Fedora"""
-        import requests
+    def ask_llm_structured(self, user_text: str) -> dict[str, Any]:
+        """Envía la orden al proveedor activo (Antigravity, Claude Code, Codex o Local)."""
+        prompt = build_system_prompt(user_text, self.env)
+        pid = self.active_provider_id()
+        return generate_command(prompt, pid, self.config)
 
-        prompt = FEDORA_SYSTEM_PROMPT.format(user_text=user_text)
-        url = self.config.get("ollama_url", "http://localhost:11434/api/generate")
-        model = self.config.get("ollama_model", "gemma4:latest")
+    def ask_llm(self, user_text: str) -> str:
+        res = self.ask_llm_structured(user_text)
+        if not res.get("ok"):
+            return "ERROR_CONEXION_LLM" if res.get("error_kind") == "network" else "ERROR_LLM"
+        return res.get("text", "")
 
+    def validate_command(self, command: str) -> tuple[str, str]:
+        return validate_command(command)
+
+    def execute_command(self, command: str, wait_short: bool = True) -> dict[str, Any]:
+        """Ejecuta un comando validado en /bin/bash y captura salida breve para la vista de actividad."""
+        cmd = (command or "").strip()
+        if not cmd or cmd in ("CANCELAR", "ERROR_CONEXION_LLM", "ERROR_LLM"):
+            return {"ok": False, "message": "Comando no ejecutado o cancelado", "exit_code": None, "stdout": "", "stderr": "", "duration_ms": 0}
+
+        t0 = time.monotonic()
+        is_background = cmd.endswith("&") and not cmd.endswith("&&")
         try:
-            # Verificar si es endpoint de Ollama (/api/generate)
-            if "/api/generate" in url:
-                resp = requests.post(
-                    url,
-                    json={
-                        "model": model,
-                        "prompt": prompt,
-                        "stream": False
-                    },
-                    timeout=30
-                )
-                resp.raise_for_status()
-                command = resp.json().get("response", "").strip()
-            else:
-                # Formato OpenAI (/v1/chat/completions) como LM Studio
-                resp = requests.post(
-                    url,
-                    json={
-                        "model": model,
-                        "messages": [
-                            {"role": "user", "content": prompt}
-                        ],
-                        "temperature": 0.1
-                    },
-                    timeout=30
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                choices = data.get("choices", [])
-                if choices:
-                    command = choices[0].get("message", {}).get("content", "").strip()
-                else:
-                    command = ""
-
-            # Limpiar posibles delimitadores de código
-            if command.startswith("```"):
-                lines = command.splitlines()
-                if len(lines) >= 2:
-                    command = lines[1].strip()
-            command = command.strip().strip('"').strip("'")
-            return command
-
-        except requests.exceptions.ConnectionError:
-            return "ERROR_CONEXION_LLM"
-        except Exception as e:
-            print(f"Error consultando LLM: {e}")
-            return "ERROR_LLM"
-
-    def execute_command(self, command):
-        """Ejecuta el comando en Fedora Workstation usando Bash"""
-        if not command or command in ("CANCELAR", "ERROR_CONEXION_LLM", "ERROR_LLM"):
-            return False, "Comando no ejecutado o cancelado"
-
-        try:
-            # Ejecutar con /bin/bash explícito de Fedora
             proc = subprocess.Popen(
-                command,
+                cmd,
                 shell=True,
                 executable="/bin/bash",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True
+                text=True,
+                start_new_session=is_background,
             )
-            return True, f"Ejecutando: {command}"
-        except Exception as e:
-            return False, f"Fallo al ejecutar: {e}"
+            stdout_txt = ""
+            stderr_txt = ""
+            exit_code: int | None = None
 
-    def send_notification(self, title, message):
-        """Envía notificación nativa a GNOME"""
+            if wait_short and not is_background:
+                try:
+                    out, err = proc.communicate(timeout=4.0)
+                    stdout_txt = (out or "").strip()[:400]
+                    stderr_txt = (err or "").strip()[:400]
+                    exit_code = proc.returncode
+                except subprocess.TimeoutExpired:
+                    # Sigue ejecutándose en segundo plano sin bloquear la UI
+                    exit_code = None
+            else:
+                # Dar un instante para detectar fallos inmediatos de comandos inválidos
+                time.sleep(0.08)
+                rc = proc.poll()
+                if rc is not None:
+                    exit_code = rc
+                    if rc != 0 and proc.stderr:
+                        try:
+                            stderr_txt = proc.stderr.read().strip()[:400]
+                        except Exception:
+                            pass
+
+            ok = exit_code in (None, 0)
+            msg = f"Ejecutado: {cmd}" if ok else (stderr_txt or f"Código de salida {exit_code}")
+            return {
+                "ok": ok,
+                "message": msg,
+                "exit_code": exit_code,
+                "stdout": stdout_txt,
+                "stderr": stderr_txt,
+                "duration_ms": int((time.monotonic() - t0) * 1000),
+            }
+        except Exception as e:
+            return {
+                "ok": False,
+                "message": f"Fallo al ejecutar: {e}",
+                "exit_code": -1,
+                "stdout": "",
+                "stderr": str(e)[:300],
+                "duration_ms": int((time.monotonic() - t0) * 1000),
+            }
+
+    # Helpers de proveedores y consumo
+    def check_providers(self) -> list[dict[str, Any]]:
+        return check_all_providers(self.config)
+
+    def check_provider(self, provider_id: str | None = None) -> dict[str, Any]:
+        return check_provider_status(provider_id or self.active_provider_id(), self.config)
+
+    def get_models(self, provider_id: str | None = None) -> list[str]:
+        return list_provider_models(provider_id or self.active_provider_id(), self.config)
+
+    def login_provider(self, provider_id: str) -> tuple[bool, str]:
+        return launch_provider_login(provider_id)
+
+    def logout_provider(self, provider_id: str) -> tuple[bool, str]:
+        return logout_provider(provider_id)
+
+    def open_native_voice(self, provider_id: str | None = None) -> tuple[bool, str]:
+        return launch_native_voice(provider_id or self.active_provider_id())
+
+    def get_quota(self, provider_id: str | None = None) -> dict[str, Any]:
+        return fetch_provider_quota(provider_id or self.active_provider_id(), self.config)
+
+    def shutdown(self) -> None:
+        with self._worker_lock:
+            if self._worker_proc and self._worker_proc.poll() is None:
+                try:
+                    if self._worker_proc.stdin:
+                        self._worker_proc.stdin.write('{"cmd":"quit"}\n')
+                        self._worker_proc.stdin.flush()
+                    self._worker_proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        self._worker_proc.kill()
+                    except Exception:
+                        pass
+            self._worker_proc = None
+
+    def send_notification(self, title: str, message: str) -> None:
         if not self.config.get("enable_notifications", True):
             return
         try:
@@ -285,8 +395,7 @@ class AssistantEngine:
         except Exception:
             pass
 
-    def speak_feedback(self, text):
-        """Reproduce voz sintetizada opcionalmente"""
+    def speak_feedback(self, text: str) -> None:
         if not self.config.get("enable_tts", False) or not text:
             return
         try:

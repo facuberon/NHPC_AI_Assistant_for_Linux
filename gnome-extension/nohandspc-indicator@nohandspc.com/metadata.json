@@ -1,0 +1,8 @@
+{
+  "uuid": "nohandspc-indicator@nohandspc.com",
+  "name": "No Hands PC Indicator",
+  "description": "Indicador en tiempo real en el panel superior de GNOME para No Hands PC (grabando, pensando, ejecutando, consumo y acceso rápido).",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "version": 1,
+  "url": "https://github.com/nohandspc/nohandspc"
+}

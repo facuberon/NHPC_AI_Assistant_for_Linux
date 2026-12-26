@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-import sys
+"""Entrypoint single-instance de No Hands PC (GTK4 + Libadwaita + Panel Superior + D-Bus)."""
+
+from __future__ import annotations
+
 import os
+import sys
 
 # Asegurar importación de módulos locales
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -12,35 +16,68 @@ from gi.repository import Adw, Gio, GLib
 
 from engine import AssistantEngine
 from assistant_ui import AssistantWindow
-from server import start_handy_bridge_server
-from shortcuts import register_gnome_shortcuts
+from shortcuts import register_desktop_shortcuts
+from tray import TrayController
 
 
 class NoHandsPCApp(Adw.Application):
     def __init__(self):
         super().__init__(
             application_id="com.nohandspc.assistant",
-            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
         )
         self.engine = AssistantEngine()
-        self.window = None
-        self._server_started = False
+        self.window: AssistantWindow | None = None
+        self.tray: TrayController | None = None
         self._held = False
 
     def _ensure_initialized(self):
         if not self._held:
             self.hold()
             self._held = True
-            # Registrar automáticamente los botones físicos de Micrófono / Record en GNOME
-            register_gnome_shortcuts(self.engine.config.get("custom_shortcut", "<Super>v"))
+            register_desktop_shortcuts(self.engine.config.get("custom_shortcut", "<Super>v"))
+
+        if not self.tray:
+            self.tray = TrayController(
+                on_toggle_mic=self._tray_toggle_mic,
+                on_show_window=self._tray_toggle_window,
+                on_open_tab=self._tray_open_tab,
+                on_quit=self.quit,
+                enable_tray=bool(self.engine.config.get("enable_tray_icon", True)),
+                enable_live_notifications=bool(self.engine.config.get("enable_live_notifications", True)),
+            )
+            self.tray.start()
 
         if not self.window:
-            self.window = AssistantWindow(self, self.engine)
+            self.window = AssistantWindow(self, self.engine, self.tray)
 
-        if not self._server_started and self.engine.config.get("enable_handy_bridge", True):
-            self._server_started = True
-            port = self.engine.config.get("handy_port", 5000)
-            start_handy_bridge_server(self.engine, self.window, port=port)
+    def _tray_toggle_mic(self):
+        if not self.window:
+            return
+        # Si la ventana está oculta, mostrar la píldora compacta flotante en lugar de la ventana completa
+        if not self.window.get_visible():
+            self.window.set_compact_mode(True)
+            self.window.set_visible(True)
+            self.window.present()
+        self.window.on_mic_toggle()
+
+    def _tray_toggle_window(self):
+        if not self.window:
+            return
+        if self.window.get_visible():
+            self.window.set_visible(False)
+        else:
+            self.window.set_compact_mode(False)
+            self.window.set_visible(True)
+            self.window.present()
+
+    def _tray_open_tab(self, tab: str):
+        if not self.window:
+            return
+        self.window.set_compact_mode(False)
+        self.window.set_visible(True)
+        self.window.present()
+        self.window.open_tab(tab)
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()[1:]
@@ -52,25 +89,44 @@ class NoHandsPCApp(Adw.Application):
         self._ensure_initialized()
 
         if "--background" in args:
-            # Inicia silenciosamente en segundo plano listo para el botón de Micrófono / Record
             return 0
+
+        if "--toggle-mic" in args:
+            # Al apretar el botón Record / Mic del teclado: abrir píldora compacta si estaba oculta
+            if not self.window.get_visible():
+                self.window.set_compact_mode(True)
+                self.window.set_visible(True)
+                self.window.present()
+            GLib.timeout_add(60, lambda: self.window.on_mic_toggle() or False)
+            return 0
+
+        if "--compact" in args:
+            self.window.set_compact_mode(True)
+        else:
+            self.window.set_compact_mode(False)
 
         self.window.set_visible(True)
         self.window.present()
 
-        if "--compact" in args:
-            self.window._set_compact_size(True)
-
-        if "--toggle-mic" in args:
-            # Si fue invocado por la tecla de Micrófono / Record del teclado, alternar grabación al instante
-            GLib.timeout_add(80, lambda: self.window.on_mic_toggle() or False)
+        if "--tab" in args:
+            idx = args.index("--tab")
+            if idx + 1 < len(args):
+                self.window.open_tab(args[idx + 1])
 
         return 0
 
     def do_activate(self):
         self._ensure_initialized()
+        self.window.set_compact_mode(False)
         self.window.set_visible(True)
         self.window.present()
+
+    def do_shutdown(self):
+        if self.engine:
+            self.engine.shutdown()
+        if self.tray:
+            self.tray.shutdown()
+        Adw.Application.do_shutdown(self)
 
 
 def main():

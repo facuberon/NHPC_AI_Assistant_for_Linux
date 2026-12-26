@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lanzador auto-contenible de No Hands PC para Linux / Fedora Workstation
+# Lanzador auto-contenible y compatible con Python 3.11–3.15+ para Linux
 set -e
 
 REAL_SCRIPT="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -10,28 +10,34 @@ if [ -f /.flatpak-info ] && command -v flatpak-spawn >/dev/null 2>&1; then
     exec flatpak-spawn --host "$REAL_SCRIPT" "$@"
 fi
 
+# Elegir el intérprete de UI (GTK4 + WebKit 6.0 + requests)
+GUI_PY="/usr/bin/python3"
 VENV_DIR="${NOHANDSPC_VENV:-$HOME/.local/share/nohandspc/venv}"
-
-# Si existe un .venv local en la carpeta del proyecto, usarlo preferentemente
-if [ -d "$APP_DIR/.venv" ] && [ -x "$APP_DIR/.venv/bin/python3" ]; then
-    VENV_DIR="$APP_DIR/.venv"
+if [ -x "$VENV_DIR/bin/python3" ] && "$VENV_DIR/bin/python3" -c "import gi, requests" >/dev/null 2>&1; then
+    GUI_PY="$VENV_DIR/bin/python3"
 fi
 
-# Auto-bootstrap en la primera ejecución si el entorno aún no existe
-if [ ! -x "$VENV_DIR/bin/python3" ]; then
-    mkdir -p "$(dirname "$VENV_DIR")"
-    notify-send -a "No Hands PC" "Inicializando entorno por primera vez..." "Preparando motor Faster-Whisper local..." 2>/dev/null || true
-    if command -v uv >/dev/null 2>&1; then
-        uv venv --python /usr/bin/python3 --system-site-packages "$VENV_DIR"
-        uv pip install --python "$VENV_DIR/bin/python3" faster-whisper requests numpy
-    elif [ -x "$HOME/.hermes/bin/uv" ]; then
-        "$HOME/.hermes/bin/uv" venv --python /usr/bin/python3 --system-site-packages "$VENV_DIR"
-        "$HOME/.hermes/bin/uv" pip install --python "$VENV_DIR/bin/python3" faster-whisper requests numpy
-    else
-        /usr/bin/python3 -m venv --system-site-packages "$VENV_DIR"
-        "$VENV_DIR/bin/pip" install --upgrade pip
-        "$VENV_DIR/bin/pip" install faster-whisper requests numpy
+# Preparar Faster-Whisper aislado (whisper-venv) solo si no está importable en el Python de UI
+WHISPER_VENV="$HOME/.local/share/nohandspc/whisper-venv"
+if ! "$GUI_PY" -c "import faster_whisper, numpy" >/dev/null 2>&1; then
+    if [ ! -x "$WHISPER_VENV/bin/python3" ] || ! "$WHISPER_VENV/bin/python3" -c "import faster_whisper, numpy" >/dev/null 2>&1; then
+        UV_BIN="$(command -v uv || true)"
+        [ -z "$UV_BIN" ] && [ -x "$HOME/.hermes/bin/uv" ] && UV_BIN="$HOME/.hermes/bin/uv"
+        if [ -n "$UV_BIN" ]; then
+            notify-send -a "No Hands PC" "Preparando voz local..." "Instalando Faster-Whisper aislado (solo la primera vez)..." 2>/dev/null || true
+            mkdir -p "$(dirname "$WHISPER_VENV")"
+            # Usar Python 3.11–3.14 para garantizar wheels binarios de ctranslate2/onnxruntime
+            PY_VER="3.12"
+            for v in 3.14 3.13 3.12 3.11; do
+                if "$UV_BIN" python find "$v" >/dev/null 2>&1; then
+                    PY_VER="$v"
+                    break
+                fi
+            done
+            "$UV_BIN" venv --python "$PY_VER" "$WHISPER_VENV" >/dev/null 2>&1 || true
+            "$UV_BIN" pip install --python "$WHISPER_VENV/bin/python3" faster-whisper numpy >/dev/null 2>&1 || true
+        fi
     fi
 fi
 
-exec "$VENV_DIR/bin/python3" "$APP_DIR/main.py" "$@"
+exec "$GUI_PY" "$APP_DIR/main.py" "$@"
