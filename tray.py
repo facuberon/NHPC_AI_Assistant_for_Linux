@@ -91,6 +91,39 @@ def get_gnome_extension_status() -> dict[str, Any]:
     }
 
 
+def _preenable_gnome_extension_gsettings() -> None:
+    """Agrega el UUID a org.gnome.shell enabled-extensions para que arranque solo al iniciar sesión."""
+    if not shutil.which("gsettings"):
+        return
+    try:
+        res = subprocess.run(
+            ["gsettings", "get", "org.gnome.shell", "enabled-extensions"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        if res.returncode != 0:
+            return
+        raw = res.stdout.strip()
+        items = []
+        if raw and not raw.startswith("@as []") and raw != "[]":
+            for part in raw.strip("[]").split(","):
+                p = part.strip().strip("'").strip('"')
+                if p:
+                    items.append(p)
+        if GNOME_EXT_UUID not in items:
+            items.append(GNOME_EXT_UUID)
+            formatted = "[" + ", ".join(f"'{p}'" for p in items) + "]"
+            subprocess.run(
+                ["gsettings", "set", "org.gnome.shell", "enabled-extensions", formatted],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=4,
+            )
+    except Exception:
+        pass
+
+
 def install_gnome_extension() -> tuple[bool, str]:
     source_dir = Path(__file__).resolve().parent / "gnome-extension" / GNOME_EXT_UUID
     if not source_dir.exists():
@@ -125,6 +158,7 @@ def install_gnome_extension() -> tuple[bool, str]:
                 text=True,
                 timeout=6,
             )
+            _preenable_gnome_extension_gsettings()
             if r.returncode == 0:
                 return True, "Indicador del panel superior instalado y activo."
         else:
@@ -132,7 +166,8 @@ def install_gnome_extension() -> tuple[bool, str]:
             if GNOME_EXT_INSTALL_DIR.exists():
                 shutil.rmtree(GNOME_EXT_INSTALL_DIR)
             shutil.copytree(source_dir, GNOME_EXT_INSTALL_DIR)
-        return True, "Extensión instalada. En GNOME Wayland cierra sesión y vuelve a entrar una vez para activarla junto al reloj."
+            _preenable_gnome_extension_gsettings()
+        return True, "Extensión pre-activada. Cierra sesión y vuelve a entrar una vez para verla fija junto al reloj."
     except Exception as e:
         return False, f"No se pudo instalar la extensión: {e}"
 
@@ -244,6 +279,9 @@ _INDICATOR_XML = f"""
     <signal name="StateChanged">
       <arg name="state" type="a{{sv}}"/>
     </signal>
+    <signal name="LevelChanged">
+      <arg name="level" type="d"/>
+    </signal>
   </interface>
 </node>
 """
@@ -286,6 +324,7 @@ class TrayController:
             "quota": "Hoy: sin consultas",
             "recording": False,
             "busy": False,
+            "level": 0.0,
         }
 
     def start(self) -> None:
@@ -507,6 +546,28 @@ class TrayController:
 
         return False
 
+    def emit_audio_level(self, level: float) -> None:
+        """Emite el nivel real del micrófono (0.0..1.0) al indicador del panel superior."""
+        lvl = max(0.0, min(1.0, float(level)))
+        self._state["level"] = lvl
+        if not self._conn:
+            return
+        GLib.idle_add(self._emit_level_idle, lvl)
+
+    def _emit_level_idle(self, lvl: float) -> bool:
+        if self._conn:
+            try:
+                self._conn.emit_signal(
+                    None,
+                    INDICATOR_OBJECT_PATH,
+                    INDICATOR_BUS_NAME,
+                    "LevelChanged",
+                    GLib.Variant("(d)", (lvl,)),
+                )
+            except Exception:
+                pass
+        return False
+
     def _compact_panel_text(self) -> str:
         st = self._state["state"]
         if st in ("recording", "transcribing", "thinking", "executing", "error"):
@@ -523,6 +584,7 @@ class TrayController:
             "quota": GLib.Variant("s", str(self._state["quota"])),
             "recording": GLib.Variant("b", bool(self._state["recording"])),
             "busy": GLib.Variant("b", bool(self._state["busy"])),
+            "level": GLib.Variant("d", float(self._state.get("level", 0.0))),
         }
 
     def _send_live_notification(self) -> None:

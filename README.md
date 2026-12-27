@@ -10,8 +10,12 @@ Asistente de control por voz para **Linux** (GNOME, KDE Plasma, XFCE, Cinnamon, 
   - **Codex** (`codex login` / `codex exec --json --ephemeral`)
   - **Modelo local** (detección automática de **Ollama** y **LM Studio**, sin login ni costo)
   - Tus credenciales permanecen siempre en el almacenamiento oficial de cada CLI; No Hands PC nunca pide ni copia tokens ni contraseñas.
-- **Voz sencilla y transparente**:
-  - Captura con **PipeWire** (`pw-record`, fallback `arecord`) y transcripción local **Faster-Whisper (INT8)** que envía la orden al proveedor logueado que elegiste — así no gastas cuota mientras dictas.
+- **Voz propia de cada harness (Whisper solo en local)**:
+  - **Antigravity** y **Codex**: el audio grabado (PipeWire `pw-record` / `arecord`) se envía directamente al harness con salida estructurada `{transcript, command}` — sin cargar Whisper local.
+  - **Claude Code**: usa su modo interactivo nativo `/voice` (sin Whisper local).
+  - **Modelo Local (Ollama / LM Studio)**: únicamente aquí se utiliza **Faster-Whisper (INT8)** local y offline.
+- **Selector desplegable de modelos por harness**:
+  - Lista automáticamente los modelos disponibles de cada harness (`agy models`, Ollama `/api/tags`, LM Studio `/v1/models`, y los modelos oficiales de Claude Code y Codex) para elegir con un clic sin escribir nombres a mano.
 - **Actividad en tiempo real e historial paso a paso** (pestaña `📡 Actividad`):
   - Muestra cada etapa en vivo (`Voz → Texto → IA → Seguridad → Acción`), el comando exacto, el código de salida, la salida breve (`stdout`/`stderr`), la latencia y los tokens/costo reportados por el proveedor.
 - **Consumo y cuota** (pestaña `📊 Consumo`):

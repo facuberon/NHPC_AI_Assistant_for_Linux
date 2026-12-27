@@ -8,23 +8,37 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 from system_env import build_terminal_launch_argv
 
+_MODEL_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_MODEL_CACHE_TTL_S = 90.0
+
+_AUDIO_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "transcript": {"type": "string"},
+        "command": {"type": "string"},
+    },
+    "required": ["transcript", "command"],
+}
+
 PROVIDER_META: dict[str, dict[str, Any]] = {
     "antigravity": {
         "id": "antigravity",
         "label": "Antigravity",
         "short": "AGY",
-        "icon": "🛸",
+        "icon": "antigravity",
         "binary": "agy",
         "login_cmd": "agy login",
         "logout_cmd": "agy logout",
         "install_hint": "Instala la CLI de Antigravity (agy) desde tu cuenta.",
-        "voice_note": "Dictado local (Whisper) → Antigravity. Tus tokens solo se usan al interpretar la orden.",
+        "voice_mode": "harness_audio",
+        "voice_note": "Voz nativa de Antigravity: el audio va directo a tu modelo sin usar Whisper local.",
         "native_voice_cmd": None,
         "native_voice_label": None,
         "default_models": [],
@@ -33,43 +47,65 @@ PROVIDER_META: dict[str, dict[str, Any]] = {
         "id": "claude",
         "label": "Claude Code",
         "short": "Claude",
-        "icon": "✳️",
+        "icon": "claude",
         "binary": "claude",
         "login_cmd": "claude auth login",
         "logout_cmd": "claude auth logout",
         "install_hint": "npm install -g @anthropic-ai/claude-code",
-        "voice_note": "Dictado local (Whisper) → Claude Code, o abre /voice interactivo en terminal.",
+        "voice_mode": "harness_interactive",
+        "voice_note": "Voz nativa de Claude Code (/voice en sesión interactiva, sin Whisper local).",
         "native_voice_cmd": "claude",
         "native_voice_label": "Abrir Claude (/voice)",
-        "default_models": ["sonnet", "opus", "haiku"],
+        "default_models": [
+            {"id": "opus", "label": "Opus (alias oficial · actual)"},
+            {"id": "sonnet", "label": "Sonnet (alias oficial · equilibrado)"},
+            {"id": "haiku", "label": "Haiku (alias oficial · rápido)"},
+            {"id": "fable", "label": "Fable (alias oficial · razonamiento)"},
+            {"id": "best", "label": "Best (alias oficial · máxima capacidad)"},
+            {"id": "claude-opus-5-6", "label": "Claude Opus 5.6"},
+            {"id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6"},
+            {"id": "claude-fable-5-2", "label": "Claude Fable 5.2"},
+            {"id": "claude-haiku-5-5", "label": "Claude Haiku 5.5"},
+        ],
     },
     "codex": {
         "id": "codex",
         "label": "Codex",
         "short": "Codex",
-        "icon": "⬢",
+        "icon": "codex",
         "binary": "codex",
         "login_cmd": "codex login",
         "logout_cmd": "codex logout",
         "install_hint": "npm install -g @openai/codex",
-        "voice_note": "Dictado local (Whisper) → Codex CLI. No consume cuota durante la transcripción.",
-        "native_voice_cmd": None,
-        "native_voice_label": None,
-        "default_models": [],
+        "voice_mode": "harness_audio",
+        "voice_note": "Voz nativa de Codex: el audio va directo a Codex sin usar Whisper local.",
+        "native_voice_cmd": "codex",
+        "native_voice_label": "Abrir Codex (/voice)",
+        "default_models": [
+            {"id": "gpt-6.3-astra", "label": "GPT-6.3 Astra (flagship)"},
+            {"id": "gpt-6.2-sol", "label": "GPT-6.2 Sol (estándar)"},
+            {"id": "gpt-6.2-astra", "label": "GPT-6.2 Astra"},
+            {"id": "gpt-6.1-sol", "label": "GPT-6.1 Sol"},
+            {"id": "gpt-6.1-terra", "label": "GPT-6.1 Terra (rápido)"},
+            {"id": "gpt-6-luna", "label": "GPT-6 Luna (ligero)"},
+        ],
     },
     "local": {
         "id": "local",
         "label": "Modelo Local",
         "short": "Local",
-        "icon": "🖥️",
+        "icon": "local",
         "binary": "ollama",
         "login_cmd": "",
         "logout_cmd": "",
         "install_hint": "Instala Ollama (ollama.com) o abre LM Studio con servidor local.",
-        "voice_note": "100% offline: Whisper local + Ollama/LM Studio. Sin login ni costos.",
+        "voice_mode": "local_whisper",
+        "voice_note": "100% offline: Faster-Whisper local + Ollama / LM Studio. Sin login ni costos.",
         "native_voice_cmd": None,
         "native_voice_label": None,
-        "default_models": ["gemma4:latest"],
+        "default_models": [
+            {"id": "gemma4:latest", "label": "gemma4:latest (Ollama)"},
+        ],
     },
 }
 
@@ -201,8 +237,8 @@ def _detect_local_backends(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def check_provider_status(provider_id: str, config: dict[str, Any]) -> dict[str, Any]:
-    """Verifica instalación y estado de sesión usando exclusivamente los comandos oficiales."""
+def check_provider_status(provider_id: str, config: dict[str, Any], force_refresh: bool = False) -> dict[str, Any]:
+    """Verifica instalación, sesión y modelos disponibles usando exclusivamente las CLIs oficiales."""
     meta = PROVIDER_META.get(provider_id, PROVIDER_META["local"])
     result: dict[str, Any] = {
         "id": meta["id"],
@@ -215,6 +251,7 @@ def check_provider_status(provider_id: str, config: dict[str, Any]) -> dict[str,
         "auth_label": "No disponible",
         "account_hint": "",
         "install_hint": meta["install_hint"],
+        "voice_mode": meta["voice_mode"],
         "voice_note": meta["voice_note"],
         "native_voice_available": False,
         "native_voice_label": meta.get("native_voice_label"),
@@ -227,7 +264,20 @@ def check_provider_status(provider_id: str, config: dict[str, Any]) -> dict[str,
         info = _detect_local_backends(config)
         result["installed"] = bool(info["ollama_bin"] or info["ollama_ok"] or info["lmstudio_ok"])
         result["local_backend"] = "ollama" if info["ollama_ok"] else ("lmstudio" if info["lmstudio_ok"] else None)
-        result["models"] = info["all_models"] or [config.get("ollama_model", "gemma4:latest")]
+        local_models: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for m in info["ollama_models"]:
+            if m not in seen:
+                seen.add(m)
+                local_models.append({"id": m, "label": f"{m} (Ollama)"})
+        for m in info["lmstudio_models"]:
+            if m not in seen:
+                seen.add(m)
+                local_models.append({"id": m, "label": f"{m} (LM Studio)"})
+        if not local_models:
+            fallback = (config.get("model_local") or config.get("ollama_model") or "gemma4:latest").strip()
+            local_models = [{"id": fallback, "label": f"{fallback} (Ollama)"}]
+        result["models"] = local_models
         if info["ollama_ok"]:
             result["logged_in"] = True
             result["auth_label"] = "Ollama activo"
@@ -262,6 +312,7 @@ def check_provider_status(provider_id: str, config: dict[str, Any]) -> dict[str,
             result["logged_in"] = True
             result["auth_label"] = "Conectado"
             result["account_hint"] = _extract_account_hint(combined) or "Sesión Antigravity activa"
+            result["models"] = list_provider_models("antigravity", config, force_refresh=force_refresh)
         else:
             result["logged_in"] = False
             result["auth_label"] = "Sin sesión"
@@ -288,6 +339,7 @@ def check_provider_status(provider_id: str, config: dict[str, Any]) -> dict[str,
             result["auth_label"] = "Sin sesión"
             result["account_hint"] = "Haz clic en Iniciar sesión"
             result["error"] = combined[:160]
+        result["models"] = list_provider_models("claude", config, force_refresh=force_refresh)
         return result
 
     if provider_id == "codex":
@@ -297,35 +349,54 @@ def check_provider_status(provider_id: str, config: dict[str, Any]) -> dict[str,
         if rc == 0 and "not logged in" not in low and "no autenticado" not in low:
             result["logged_in"] = True
             result["auth_label"] = "Conectado"
-            result["account_hint"] = _extract_account_hint(combined) or combined.splitlines()[0][:60] if combined else "Sesión Codex activa"
+            result["account_hint"] = _extract_account_hint(combined) or (combined.splitlines()[0][:60] if combined else "Sesión Codex activa")
         else:
             result["logged_in"] = False
             result["auth_label"] = "Sin sesión"
             result["account_hint"] = "Haz clic en Iniciar sesión"
             result["error"] = combined[:160]
+        result["models"] = list_provider_models("codex", config, force_refresh=force_refresh)
         return result
 
     return result
 
 
-def check_all_providers(config: dict[str, Any]) -> list[dict[str, Any]]:
-    return [check_provider_status(pid, config) for pid in PROVIDER_ORDER]
+def check_all_providers(config: dict[str, Any], force_refresh: bool = False) -> list[dict[str, Any]]:
+    return [check_provider_status(pid, config, force_refresh=force_refresh) for pid in PROVIDER_ORDER]
 
 
-def list_provider_models(provider_id: str, config: dict[str, Any]) -> list[str]:
+def list_provider_models(provider_id: str, config: dict[str, Any], force_refresh: bool = False) -> list[dict[str, str]]:
+    """Devuelve lista estructurada [{id, label}] de los modelos disponibles del harness."""
     if provider_id == "local":
         info = _detect_local_backends(config)
-        return info["all_models"] or [config.get("ollama_model", "gemma4:latest")]
+        out_list: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for m in info["ollama_models"]:
+            if m not in seen:
+                seen.add(m)
+                out_list.append({"id": m, "label": f"{m} (Ollama)"})
+        for m in info["lmstudio_models"]:
+            if m not in seen:
+                seen.add(m)
+                out_list.append({"id": m, "label": f"{m} (LM Studio)"})
+        if not out_list:
+            fb = (config.get("model_local") or config.get("ollama_model") or "gemma4:latest").strip()
+            out_list = [{"id": fb, "label": f"{fb} (Ollama)"}]
+        return out_list
 
     if provider_id == "antigravity":
+        now = time.monotonic()
+        cached = _MODEL_CACHE.get("antigravity")
+        if cached and not force_refresh and (now - cached[0]) < _MODEL_CACHE_TTL_S:
+            return list(cached[1])
         cli = find_cli("agy")
         if not cli:
             return []
-        rc, out, _ = _run_cli([cli, "models"], timeout=20)
+        rc, out, _ = _run_cli([cli, "models"], timeout=22)
         if rc != 0 or not out:
-            return []
-        models: list[str] = []
-        # `agy models` puede emitir frames de spinner separados por '\r'
+            return list(cached[1]) if cached else []
+        models: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
         for chunk in re.split(r"[\r\n]+", out):
             clean = chunk.strip().lstrip("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏-*•").strip()
             if not clean:
@@ -333,12 +404,165 @@ def list_provider_models(provider_id: str, config: dict[str, Any]) -> list[str]:
             low = clean.lower()
             if low.startswith(("fetching", "available", "usage", "model", "name", "─", "=")):
                 continue
-            token = clean.split()[0].strip(",:")
-            if re.match(r"^[a-z0-9][a-z0-9._-]{2,}$", token) and token not in models:
-                models.append(token)
-        return models[:35]
+            parts = clean.split(None, 1)
+            token = parts[0].strip(",:")
+            display = parts[1].strip() if len(parts) > 1 else token
+            if re.match(r"^[a-z0-9][a-z0-9._-]{2,}$", token) and token not in seen_ids:
+                seen_ids.add(token)
+                models.append({"id": token, "label": display or token})
+        if models:
+            _MODEL_CACHE["antigravity"] = (now, models[:40])
+        return models[:40]
+
+    if provider_id == "codex":
+        return _discover_codex_models(force_refresh=force_refresh)
+
+    if provider_id == "claude":
+        return _discover_claude_models(force_refresh=force_refresh)
 
     return list(PROVIDER_META.get(provider_id, {}).get("default_models", []))
+
+
+def _discover_codex_models(force_refresh: bool = False) -> list[dict[str, str]]:
+    """Obtiene los modelos directamente del conector Codex (app-server `model/list`, `~/.codex/models_cache.json` y `config.toml`)."""
+    now = time.monotonic()
+    cached = _MODEL_CACHE.get("codex")
+    if cached and not force_refresh and (now - cached[0]) < _MODEL_CACHE_TTL_S:
+        return list(cached[1])
+
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(mid: str, label: str = "") -> None:
+        mid = (mid or "").strip()
+        if not mid or mid in seen:
+            return
+        seen.add(mid)
+        models.append({"id": mid, "label": (label or mid).strip()})
+
+    # 1. Consultar directamente al conector oficial `codex app-server` (JSON-RPC `model/list`)
+    cli = find_cli("codex")
+    if cli:
+        try:
+            proc = subprocess.Popen(
+                [cli, "app-server"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            init_req = json.dumps({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"clientInfo": {"name": "nohandspc", "version": "2.0.0"}},
+            })
+            list_req = json.dumps({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "model/list",
+                "params": {},
+            })
+            out, _ = proc.communicate(input=f"{init_req}\n{list_req}\n", timeout=4.5)
+            for line in (out or "").splitlines():
+                ev = _try_parse_json(line)
+                if not ev or ev.get("id") != 2:
+                    continue
+                res = ev.get("result") or {}
+                raw_list = res.get("data") or res.get("models") or (res if isinstance(res, list) else [])
+                for item in raw_list:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("hidden") or item.get("visibility") == "hide":
+                        continue
+                    mid = item.get("model") or item.get("id") or item.get("slug") or ""
+                    lbl = item.get("displayName") or item.get("display_name") or mid
+                    _add(str(mid), str(lbl))
+        except Exception:
+            try:
+                proc.kill()  # type: ignore[name-defined]
+            except Exception:
+                pass
+
+    # 2. Leer el caché oficial mantenido por Codex CLI (`~/.codex/models_cache.json`)
+    cache_path = Path.home() / ".codex" / "models_cache.json"
+    if not models and cache_path.exists():
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            raw_models = raw.get("models") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            if isinstance(raw_models, list):
+                for item in raw_models:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("visibility") == "hide" or item.get("hidden"):
+                        continue
+                    mid = item.get("slug") or item.get("id") or item.get("model") or ""
+                    lbl = item.get("display_name") or item.get("displayName") or mid
+                    _add(str(mid), str(lbl))
+        except Exception:
+            pass
+
+    # 3. Incluir modelo fijado por el usuario en `~/.codex/config.toml` si existe
+    cfg_toml = Path.home() / ".codex" / "config.toml"
+    if cfg_toml.exists():
+        try:
+            text = cfg_toml.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r'^\s*model\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
+            if m:
+                _add(m.group(1), f"{m.group(1)} (config.toml)")
+        except Exception:
+            pass
+
+    # 4. Fallback al catálogo oficial vigente si Codex aún no está instalado o logueado
+    if not models:
+        for item in PROVIDER_META["codex"]["default_models"]:
+            _add(item["id"], item["label"])
+    else:
+        _MODEL_CACHE["codex"] = (now, models[:40])
+
+    return models[:40]
+
+
+def _discover_claude_models(force_refresh: bool = False) -> list[dict[str, str]]:
+    """Obtiene los modelos configurados del conector Claude Code (`~/.claude/settings.json`) + alias oficiales vigentes."""
+    now = time.monotonic()
+    cached = _MODEL_CACHE.get("claude")
+    if cached and not force_refresh and (now - cached[0]) < _MODEL_CACHE_TTL_S:
+        return list(cached[1])
+
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(mid: str, label: str = "") -> None:
+        mid = (mid or "").strip()
+        if not mid or mid in seen:
+            return
+        seen.add(mid)
+        models.append({"id": mid, "label": (label or mid).strip()})
+
+    # 1. Leer configuración pública de modelos de Claude Code (`~/.claude/settings.json`, nunca tokens/secretos)
+    settings_path = Path.home() / ".claude" / "settings.json"
+    if settings_path.exists():
+        try:
+            cfg = json.loads(settings_path.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict):
+                pinned = cfg.get("model")
+                if isinstance(pinned, str) and pinned.strip():
+                    _add(pinned.strip(), f"{pinned.strip()} (tu configuración)")
+                avail = cfg.get("availableModels")
+                if isinstance(avail, list):
+                    for m in avail:
+                        if isinstance(m, str) and m.strip():
+                            _add(m.strip(), m.strip())
+        except Exception:
+            pass
+
+    # 2. Alias oficiales y modelos actuales de Claude Code (los alias siempre resuelven a la última versión de tu cuenta)
+    for item in PROVIDER_META["claude"]["default_models"]:
+        _add(item["id"], item["label"])
+
+    _MODEL_CACHE["claude"] = (now, models[:30])
+    return models[:30]
 
 
 def launch_provider_login(provider_id: str) -> tuple[bool, str]:
@@ -397,19 +621,25 @@ def logout_provider(provider_id: str) -> tuple[bool, str]:
 
 
 def launch_native_voice(provider_id: str) -> tuple[bool, str]:
-    """Abre la sesión interactiva de voz nativa si la CLI del proveedor la soporta (ej. Claude /voice)."""
+    """Abre la sesión interactiva de voz nativa del harness (ej. Claude /voice o Codex /voice)."""
     meta = PROVIDER_META.get(provider_id)
     if not meta or not meta.get("native_voice_cmd"):
-        return False, "Este proveedor usa el dictado local (Faster-Whisper) integrado."
+        return False, "Este proveedor procesa tu voz directamente al pulsar Record."
     cli = find_cli(meta["binary"])
     if not cli:
         return False, f"Instala {meta['label']} primero: {meta['install_hint']}"
     if provider_id == "claude":
-        cmd = f'echo "Usa /voice dentro de Claude Code para dictar directamente."; echo ""; "{cli}"'
-        argv = build_terminal_launch_argv(cmd, title="No Hands PC — Claude Voice")
+        cmd = f'echo "Escribe /voice dentro de Claude Code para hablar directamente con tu cuenta."; echo ""; "{cli}"'
+        argv = build_terminal_launch_argv(cmd, title="No Hands PC — Claude Code /voice")
         if argv:
             subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return True, "Abriendo Claude Code. Escribe /voice para activar su dictado nativo."
+            return True, "Abriendo Claude Code. Usa /voice para dictar directamente."
+    if provider_id == "codex":
+        cmd = f'echo "Escribe /voice dentro de Codex para conversación por voz."; echo ""; "{cli}"'
+        argv = build_terminal_launch_argv(cmd, title="No Hands PC — Codex /voice")
+        if argv:
+            subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True, "Abriendo Codex en modo voz (/voice)."
     return False, "No se encontró una terminal para abrir la sesión de voz."
 
 
@@ -556,6 +786,187 @@ def generate_command(prompt: str, provider_id: str, config: dict[str, Any]) -> d
     if base.get("text"):
         base["text"] = _strip_code_fences(base["text"])
     return base
+
+
+def generate_command_from_audio(
+    wav_path: str,
+    prompt: str,
+    provider_id: str,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Envía el audio WAV directamente al harness (Antigravity / Codex) sin usar Whisper local."""
+    meta = PROVIDER_META.get(provider_id, PROVIDER_META["antigravity"])
+    model = (config.get(f"model_{provider_id}") or "").strip()
+    t0 = time.monotonic()
+    base: dict[str, Any] = {
+        "ok": False,
+        "transcript": "",
+        "text": "",
+        "error": "",
+        "error_kind": "unknown",
+        "provider": provider_id,
+        "provider_label": meta["label"],
+        "model": model or "default",
+        "duration_ms": 0,
+        "usage": {},
+        "raw_meta": {"voice_mode": "harness_audio"},
+    }
+
+    if provider_id == "antigravity":
+        res = _generate_antigravity_audio(wav_path, prompt, model)
+    elif provider_id == "codex":
+        res = _generate_codex_audio(wav_path, prompt, model)
+    else:
+        res = {
+            "ok": False,
+            "error": f"{meta['label']} no admite audio WAV no interactivo.",
+            "error_kind": "unsupported_audio",
+        }
+
+    base.update(res)
+    base["duration_ms"] = int((time.monotonic() - t0) * 1000)
+    if base.get("text"):
+        base["text"] = _strip_code_fences(base["text"])
+    return base
+
+
+def _extract_audio_pair(parsed_or_text: Any) -> tuple[str, str]:
+    """Extrae (transcript, command) desde structured_output o JSON devuelto por el harness."""
+    if isinstance(parsed_or_text, dict):
+        so = parsed_or_text.get("structured_output")
+        if isinstance(so, dict) and ("command" in so or "transcript" in so):
+            return str(so.get("transcript") or "").strip(), str(so.get("command") or "").strip()
+        if "command" in parsed_or_text or "transcript" in parsed_or_text:
+            return str(parsed_or_text.get("transcript") or "").strip(), str(parsed_or_text.get("command") or "").strip()
+        raw_resp = parsed_or_text.get("response") or parsed_or_text.get("result") or parsed_or_text.get("text") or ""
+        if isinstance(raw_resp, str):
+            inner = _try_parse_json(raw_resp)
+            if inner and ("command" in inner or "transcript" in inner):
+                return str(inner.get("transcript") or "").strip(), str(inner.get("command") or "").strip()
+            return "", raw_resp.strip()
+    elif isinstance(parsed_or_text, str):
+        inner = _try_parse_json(parsed_or_text)
+        if inner and ("command" in inner or "transcript" in inner):
+            return str(inner.get("transcript") or "").strip(), str(inner.get("command") or "").strip()
+        return "", parsed_or_text.strip()
+    return "", ""
+
+
+def _generate_antigravity_audio(wav_path: str, prompt: str, model: str) -> dict[str, Any]:
+    cli = find_cli("agy")
+    if not cli:
+        return {"ok": False, "error": "CLI de Antigravity (agy) no instalada.", "error_kind": "not_installed"}
+
+    wav_dir = str(Path(wav_path).resolve().parent)
+    args = [
+        cli,
+        "-p", prompt,
+        "--add-dir", wav_dir,
+        "--output-format", "json",
+        "--json-schema", json.dumps(_AUDIO_JSON_SCHEMA),
+        "--disable-slash-commands",
+        "--print-timeout", "45s",
+    ]
+    if model and model != "default":
+        args.extend(["--model", model])
+
+    rc, out, err = _run_cli(args, timeout=55)
+    combined = f"{out}\n{err}".strip()
+    if rc != 0:
+        return _classify_cli_error(rc, combined, "Antigravity")
+
+    parsed = _try_parse_json(out)
+    if parsed is not None:
+        transcript, cmd = _extract_audio_pair(parsed)
+        return {
+            "ok": bool(cmd),
+            "transcript": transcript,
+            "text": cmd,
+            "model": str(parsed.get("model") or model or "default"),
+            "usage": _extract_usage(parsed),
+            "raw_meta": {"backend": "agy_audio"},
+            "error": "" if cmd else "Antigravity no devolvió un comando interpretable del audio.",
+        }
+    transcript, cmd = _extract_audio_pair(out)
+    return {
+        "ok": bool(cmd),
+        "transcript": transcript,
+        "text": cmd,
+        "model": model or "default",
+        "usage": {},
+        "raw_meta": {"backend": "agy_audio_text"},
+        "error": "" if cmd else "Respuesta vacía de Antigravity.",
+    }
+
+
+def _generate_codex_audio(wav_path: str, prompt: str, model: str) -> dict[str, Any]:
+    cli = find_cli("codex")
+    if not cli:
+        return {"ok": False, "error": "CLI de Codex no instalada.", "error_kind": "not_installed"}
+
+    schema_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as sf:
+            json.dump(_AUDIO_JSON_SCHEMA, sf)
+            schema_path = sf.name
+
+        args = [
+            cli, "exec",
+            "--json",
+            "--ephemeral",
+            "--sandbox", "read-only",
+            "--output-schema", schema_path,
+        ]
+        if model and model != "default":
+            args.extend(["-m", model])
+        args.append(prompt)
+
+        rc, out, err = _run_cli(args, timeout=60)
+        combined = f"{out}\n{err}".strip()
+        if rc != 0 and not out:
+            return _classify_cli_error(rc, combined, "Codex")
+
+        final_text = ""
+        usage: dict[str, Any] = {}
+        for line in out.splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            ev = _try_parse_json(line)
+            if not ev:
+                continue
+            ev_type = ev.get("type", "")
+            if ev_type == "item.completed":
+                item = ev.get("item") or {}
+                if item.get("type") in ("agent_message", "message"):
+                    t = item.get("text") or ""
+                    if not t and isinstance(item.get("content"), list):
+                        t = " ".join(c.get("text", "") for c in item["content"] if isinstance(c, dict)).strip()
+                    if t:
+                        final_text = t
+            elif ev_type == "turn.completed":
+                u = ev.get("usage")
+                if isinstance(u, dict):
+                    usage = _extract_usage({"usage": u})
+
+        if not final_text and rc != 0:
+            return _classify_cli_error(rc, combined, "Codex")
+        transcript, cmd = _extract_audio_pair(final_text or out)
+        return {
+            "ok": bool(cmd),
+            "transcript": transcript,
+            "text": cmd,
+            "model": model or "default",
+            "usage": usage,
+            "raw_meta": {"backend": "codex_audio"},
+            "error": "" if cmd else "Codex no devolvió un comando interpretable del audio.",
+        }
+    finally:
+        if schema_path and os.path.exists(schema_path):
+            try:
+                os.remove(schema_path)
+            except OSError:
+                pass
 
 
 def _generate_local(prompt: str, model: str, config: dict[str, Any]) -> dict[str, Any]:

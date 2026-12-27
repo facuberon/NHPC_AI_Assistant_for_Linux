@@ -17,7 +17,7 @@ from gi.repository import Adw, Gio, GLib
 from engine import AssistantEngine
 from assistant_ui import AssistantWindow
 from shortcuts import register_desktop_shortcuts
-from tray import TrayController
+from tray import TrayController, get_gnome_extension_status
 
 
 class NoHandsPCApp(Adw.Application):
@@ -51,11 +51,17 @@ class NoHandsPCApp(Adw.Application):
         if not self.window:
             self.window = AssistantWindow(self, self.engine, self.tray)
 
+    def _should_stay_in_top_bar(self) -> bool:
+        """Devuelve True si debe grabar silenciosamente solo desde el panel superior sin abrir ventana."""
+        if not self.engine.config.get("silent_record_mode", True):
+            return False
+        ext = get_gnome_extension_status()
+        return bool(ext.get("enabled"))
+
     def _tray_toggle_mic(self):
         if not self.window:
             return
-        # Si la ventana está oculta, mostrar la píldora compacta flotante en lugar de la ventana completa
-        if not self.window.get_visible():
+        if not self.window.get_visible() and not self._should_stay_in_top_bar():
             self.window.set_compact_mode(True)
             self.window.set_visible(True)
             self.window.present()
@@ -92,8 +98,9 @@ class NoHandsPCApp(Adw.Application):
             return 0
 
         if "--toggle-mic" in args:
-            # Al apretar el botón Record / Mic del teclado: abrir píldora compacta si estaba oculta
-            if not self.window.get_visible():
+            # Si la extensión de la barra superior está activa y silent_record_mode está activo,
+            # graba y ejecuta sin abrir ninguna ventana (solo se ve arriba junto al reloj).
+            if not self.window.get_visible() and not self._should_stay_in_top_bar():
                 self.window.set_compact_mode(True)
                 self.window.set_visible(True)
                 self.window.present()

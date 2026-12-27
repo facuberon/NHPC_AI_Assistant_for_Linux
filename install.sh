@@ -100,7 +100,8 @@ if [ -d "$INSTALL_DIR/gnome-extension/$GNOME_EXT_UUID" ] && echo "${XDG_CURRENT_
         rm -rf "$GNOME_EXT_DEST"
         cp -r "$INSTALL_DIR/gnome-extension/$GNOME_EXT_UUID" "$GNOME_EXT_DEST"
     fi
-    echo "Indicador nativo GNOME instalado ($GNOME_EXT_UUID)."
+    python3 -c "import sys; sys.path.insert(0, '$INSTALL_DIR'); from tray import _preenable_gnome_extension_gsettings; _preenable_gnome_extension_gsettings()" 2>/dev/null || true
+    echo "Indicador nativo GNOME pre-activado ($GNOME_EXT_UUID)."
 fi
 
 python3 "$INSTALL_DIR/shortcuts.py" 2>/dev/null || true

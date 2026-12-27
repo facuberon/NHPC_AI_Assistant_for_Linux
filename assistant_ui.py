@@ -536,6 +536,38 @@ COUCOU_HTML = r"""<!DOCTYPE html>
   }
   .f-inp:focus { border-color: rgba(249,115,22,0.6); }
 
+  /* Custom Obsidian Dropdown */
+  .dd-wrap { position: relative; width: 100%; }
+  .dd-btn {
+    width: 100%; height: 34px; padding: 0 10px; border-radius: 9px;
+    background: rgba(0,0,0,0.44); border: 1px solid var(--line-strong);
+    color: var(--text-1); font-size: 11.5px; font-weight: 500;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }
+  .dd-btn:hover, .dd-wrap.open .dd-btn { border-color: rgba(249,115,22,0.62); background: rgba(255,255,255,0.05); }
+  .dd-btn-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  .dd-menu {
+    display: none; position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 60;
+    max-height: 196px; overflow-y: auto; padding: 4px;
+    background: #141722; border: 1px solid var(--line-strong); border-radius: 12px;
+    box-shadow: 0 16px 38px rgba(0,0,0,0.85), inset 0 1px 0 rgba(255,255,255,0.09);
+  }
+  .dd-wrap.open .dd-menu { display: flex; flex-direction: column; gap: 2px; }
+  .dd-menu::-webkit-scrollbar { width: 4px; }
+  .dd-menu::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+  .dd-item {
+    width: 100%; padding: 7px 9px; border-radius: 8px; border: none;
+    background: transparent; color: var(--text-2); text-align: left;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    cursor: pointer; transition: background 0.12s, color 0.12s;
+  }
+  .dd-item:hover { background: rgba(255,255,255,0.07); color: var(--text-1); }
+  .dd-item.active { background: rgba(249,115,22,0.16); color: var(--text-1); }
+  .dd-item-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .dd-item-title { font-size: 11.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dd-item-id { font-size: 9.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
   .seg-mini {
     display: flex; gap: 3px; padding: 2px; border-radius: 9px;
     background: rgba(0,0,0,0.38); border: 1px solid var(--line);
@@ -641,10 +673,15 @@ COUCOU_HTML = r"""<!DOCTYPE html>
         <div class="card-field">
           <div class="note" id="onbVoiceNote">Selecciona un proveedor.</div>
           <div class="btn-row" id="onbAuthControls" style="flex-wrap:wrap;"></div>
-          <div id="onbModelRow" style="display:none; flex-direction:column; gap:4px;">
-            <span class="f-lbl">Modelo local</span>
-            <input class="f-inp" id="onbLocalModel" list="onbLocalList" placeholder="gemma4:latest" />
-            <datalist id="onbLocalList"></datalist>
+          <div id="onbModelRow" style="display:flex; flex-direction:column; gap:5px; margin-top:2px;">
+            <span class="f-lbl">Modelo disponible</span>
+            <div class="dd-wrap" id="ddOnbModel">
+              <button type="button" class="dd-btn" onclick="toggleDropdown('ddOnbModel', event)">
+                <span class="dd-btn-lbl" id="ddOnbModelLbl">Por defecto de tu cuenta</span>
+                <span class="dd-chev"></span>
+              </button>
+              <div class="dd-menu" id="ddOnbModelMenu"></div>
+            </div>
           </div>
           <div class="toast" id="onbToast"></div>
         </div>
@@ -804,32 +841,46 @@ COUCOU_HTML = r"""<!DOCTYPE html>
           </div>
 
           <div class="card-field">
-            <span class="f-lbl">Modelo (vacío usa el valor por defecto de tu cuenta)</span>
-            <input class="f-inp mono" id="cfgModel" list="cfgModelList" type="text" placeholder="Ej. gemini-4-hydrogen-low" />
-            <datalist id="cfgModelList"></datalist>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="f-lbl">Modelo del harness</span>
+              <span class="note mono" id="cfgModelCount" style="font-size:9.5px; color:var(--text-3);"></span>
+            </div>
+            <div class="dd-wrap" id="ddSettingsModel">
+              <button type="button" class="dd-btn" onclick="toggleDropdown('ddSettingsModel', event)">
+                <span class="dd-btn-lbl" id="ddSettingsModelLbl">Por defecto de tu cuenta</span>
+                <span class="dd-chev"></span>
+              </button>
+              <div class="dd-menu" id="ddSettingsModelMenu"></div>
+            </div>
           </div>
 
-          <div class="section-lbl">Voz local (Faster-Whisper)</div>
-          <div class="card-field" style="gap:8px;">
-            <div style="display:flex; flex-direction:column; gap:4px;">
-              <span class="f-lbl">Modelo de voz</span>
-              <div class="seg-mini" id="segWhisper">
-                <button class="seg-opt" data-val="tiny" onclick="pickSeg('whisper','tiny')">Tiny</button>
-                <button class="seg-opt" data-val="base" onclick="pickSeg('whisper','base')">Base</button>
-                <button class="seg-opt" data-val="small" onclick="pickSeg('whisper','small')">Small</button>
+          <div id="whisperSection" style="display:none; flex-direction:column; gap:7px;">
+            <div class="section-lbl">Voz local (solo para Modelo Local)</div>
+            <div class="card-field" style="gap:8px;">
+              <div style="display:flex; flex-direction:column; gap:4px;">
+                <span class="f-lbl">Modelo Whisper</span>
+                <div class="seg-mini" id="segWhisper">
+                  <button class="seg-opt" data-val="tiny" onclick="pickSeg('whisper','tiny')">Tiny</button>
+                  <button class="seg-opt" data-val="base" onclick="pickSeg('whisper','base')">Base</button>
+                  <button class="seg-opt" data-val="small" onclick="pickSeg('whisper','small')">Small</button>
+                </div>
               </div>
-            </div>
-            <div style="display:flex; flex-direction:column; gap:4px;">
-              <span class="f-lbl">Idioma</span>
-              <div class="seg-mini" id="segLang">
-                <button class="seg-opt" data-val="es" onclick="pickSeg('lang','es')">Español</button>
-                <button class="seg-opt" data-val="en" onclick="pickSeg('lang','en')">English</button>
-                <button class="seg-opt" data-val="auto" onclick="pickSeg('lang','auto')">Auto</button>
+              <div style="display:flex; flex-direction:column; gap:4px;">
+                <span class="f-lbl">Idioma</span>
+                <div class="seg-mini" id="segLang">
+                  <button class="seg-opt" data-val="es" onclick="pickSeg('lang','es')">Español</button>
+                  <button class="seg-opt" data-val="en" onclick="pickSeg('lang','en')">English</button>
+                  <button class="seg-opt" data-val="auto" onclick="pickSeg('lang','auto')">Auto</button>
+                </div>
               </div>
             </div>
           </div>
 
           <div class="section-lbl">Panel superior y avisos</div>
+          <label class="switch-row">
+            <span>Solo barra superior al grabar (sin abrir ventana)</span>
+            <span class="switch"><input type="checkbox" id="cfgSilentRec" checked /><span class="switch-track"></span></span>
+          </label>
           <label class="switch-row">
             <span>Icono en panel superior (Tray Linux)</span>
             <span class="switch"><input type="checkbox" id="cfgTray" checked /><span class="switch-track"></span></span>
@@ -934,11 +985,35 @@ COUCOU_HTML = r"""<!DOCTYPE html>
   document.getElementById('btnRerunCmd').innerHTML = ICONS.play;
   document.getElementById('btnSendText').innerHTML = ICONS.send;
   document.getElementById('btnSettingsRefresh').innerHTML = ICONS.refresh;
+  document.querySelectorAll('.dd-chev').forEach(el => { el.innerHTML = ICONS.expand; });
+
+  function toggleDropdown(id, ev) {
+    if (ev) ev.stopPropagation();
+    const target = document.getElementById(id);
+    const wasOpen = target.classList.contains('open');
+    document.querySelectorAll('.dd-wrap.open').forEach(el => el.classList.remove('open'));
+    if (!wasOpen) target.classList.add('open');
+  }
+  document.addEventListener('click', () => {
+    document.querySelectorAll('.dd-wrap.open').forEach(el => el.classList.remove('open'));
+  });
+
+  function selectModel(modelId) {
+    const pid = appState.selectedProvider;
+    appState.selectedModels[pid] = modelId;
+    appState.config['model_' + pid] = modelId;
+    if (pid === 'local' && modelId) appState.config.ollama_model = modelId;
+    document.querySelectorAll('.dd-wrap.open').forEach(el => el.classList.remove('open'));
+    renderModelDropdowns();
+    renderActiveHeaderPill();
+    sendAction('select_model', { provider: pid, model: modelId });
+  }
 
   let appState = {
     config: {},
     providers: [],
     selectedProvider: 'antigravity',
+    selectedModels: {},
     whisperModel: 'base',
     whisperLang: 'es',
     env: {},
@@ -1002,9 +1077,9 @@ COUCOU_HTML = r"""<!DOCTYPE html>
     sendAction('refresh_providers');
   }
   function refreshProviders() {
-    document.getElementById('onbToast').textContent = 'Comprobando cuentas…';
-    document.getElementById('settingsToast').textContent = 'Comprobando cuentas…';
-    sendAction('refresh_providers');
+    document.getElementById('onbToast').textContent = 'Actualizando cuentas y modelos…';
+    document.getElementById('settingsToast').textContent = 'Actualizando cuentas y modelos…';
+    sendAction('refresh_providers', { force: true });
   }
   function selectProvider(pid) {
     appState.selectedProvider = pid;
@@ -1015,9 +1090,9 @@ COUCOU_HTML = r"""<!DOCTYPE html>
   function logoutSelectedProvider() { sendAction('logout_provider', { provider: appState.selectedProvider }); }
   function finishOnboarding() {
     const pid = appState.selectedProvider;
-    const localModel = document.getElementById('onbLocalModel').value.trim();
+    const chosenModel = (appState.selectedModels[pid] || appState.config['model_' + pid] || '').trim();
     document.getElementById('onboardingOverlay').classList.remove('show');
-    sendAction('finish_onboarding', { provider: pid, local_model: localModel });
+    sendAction('finish_onboarding', { provider: pid, model: chosenModel });
   }
   function submitManualText() {
     const inp = document.getElementById('manualInput');
@@ -1070,6 +1145,59 @@ COUCOU_HTML = r"""<!DOCTYPE html>
     }
   });
 
+  function _normalizeModels(list) {
+    return (list || []).map(m => typeof m === 'string' ? { id: m, label: m } : m).filter(m => m && m.id);
+  }
+
+  function renderModelDropdowns() {
+    const provs = appState.providers || [];
+    const cur = provs.find(p => p.id === appState.selectedProvider);
+    if (!cur) return;
+
+    const models = _normalizeModels(cur.models);
+    const chosenId = (appState.selectedModels[cur.id] ?? appState.config['model_' + cur.id] ?? (cur.id === 'local' ? (appState.config.ollama_model || '') : '')).trim();
+    const matched = models.find(m => m.id === chosenId);
+    const displayLbl = matched ? matched.label : (chosenId || (cur.id === 'local' && models[0] ? models[0].label : 'Por defecto de tu cuenta'));
+
+    const options = [];
+    if (cur.id !== 'local') {
+      options.push({ id: '', label: 'Por defecto de tu cuenta', sub: 'Usa el modelo predeterminado del harness' });
+    }
+    models.forEach(m => options.push({ id: m.id, label: m.label, sub: m.id !== m.label ? m.id : '' }));
+
+    const menuHtml = options.length
+      ? options.map(opt => {
+          const isAct = opt.id === chosenId;
+          return `<button type="button" class="dd-item ${isAct ? 'active' : ''}" onclick="selectModel(${esc(JSON.stringify(opt.id))})">
+            <span class="dd-item-main">
+              <span class="dd-item-title">${esc(opt.label)}</span>
+              ${opt.sub ? `<span class="dd-item-id mono">${esc(opt.sub)}</span>` : ''}
+            </span>
+            ${isAct ? '<span class="dot ok"></span>' : ''}
+          </button>`;
+        }).join('')
+      : `<div class="note" style="padding:8px;">Sin modelos detectados. Inicia sesión y pulsa refrescar.</div>`;
+
+    document.getElementById('ddSettingsModelLbl').textContent = displayLbl;
+    document.getElementById('ddSettingsModelMenu').innerHTML = menuHtml;
+    document.getElementById('ddOnbModelLbl').textContent = displayLbl;
+    document.getElementById('ddOnbModelMenu').innerHTML = menuHtml;
+    document.getElementById('cfgModelCount').textContent = models.length ? `${models.length} disponibles` : '';
+  }
+
+  function renderActiveHeaderPill() {
+    const provs = appState.providers || [];
+    const activeId = appState.config.provider || appState.selectedProvider;
+    const active = provs.find(p => p.id === activeId);
+    if (!active) return;
+    const models = _normalizeModels(active.models);
+    const chosenId = (appState.selectedModels[active.id] ?? appState.config['model_' + active.id] ?? '').trim();
+    const matched = models.find(m => m.id === chosenId);
+    const shortModel = matched ? matched.label : (chosenId || (active.logged_in ? 'Conectado' : active.auth_label));
+    document.getElementById('activeProviderDot').className = 'dot ' + (active.logged_in ? 'ok' : (active.installed ? 'warn' : 'err'));
+    document.getElementById('activeProviderText').textContent = `${active.label} · ${shortModel}`;
+  }
+
   function renderProviderGrids() {
     const provs = appState.providers || [];
     const sel = appState.selectedProvider;
@@ -1099,13 +1227,7 @@ COUCOU_HTML = r"""<!DOCTYPE html>
         : (cur.installed
             ? `<button class="sm-btn accent" onclick="loginSelectedProvider()">Iniciar Ollama</button><span class="note">${esc(cur.account_hint)}</span>`
             : `<span class="note">${esc(cur.install_hint)}</span>`);
-      document.getElementById('onbModelRow').style.display = 'flex';
-      document.getElementById('onbLocalList').innerHTML = (cur.models || ['gemma4:latest']).map(m => `<option value="${esc(m)}"></option>`).join('');
-      if (!document.getElementById('onbLocalModel').value) {
-        document.getElementById('onbLocalModel').value = (cur.models && cur.models[0]) || 'gemma4:latest';
-      }
     } else {
-      document.getElementById('onbModelRow').style.display = 'none';
       if (!cur.installed) {
         authDiv.innerHTML = `<span class="note mono">${esc(cur.install_hint)}</span>
           <button class="sm-btn" onclick="copyText(${esc(JSON.stringify(cur.install_hint))})">${ICONS.copy} Copiar</button>`;
@@ -1115,6 +1237,8 @@ COUCOU_HTML = r"""<!DOCTYPE html>
         authDiv.innerHTML = `<button class="sm-btn accent" onclick="loginSelectedProvider()">Iniciar sesión con ${esc(cur.label)}</button>`;
       }
     }
+
+    document.getElementById('onbModelRow').style.display = (cur.logged_in || cur.id === 'local' || (cur.models && cur.models.length)) ? 'flex' : 'none';
 
     document.getElementById('settingsAuthSummary').textContent = `${cur.label} · ${cur.account_hint || cur.auth_label}`;
     document.getElementById('settingsVoiceNote').textContent = cur.voice_note || '';
@@ -1132,12 +1256,11 @@ COUCOU_HTML = r"""<!DOCTYPE html>
       extraVoice.style.display = 'none';
     }
 
-    document.getElementById('cfgModelList').innerHTML = (cur.models || []).map(m => `<option value="${esc(m)}"></option>`).join('');
-    document.getElementById('cfgModel').value = appState.config['model_' + cur.id] || (cur.id === 'local' ? (appState.config.ollama_model || '') : '');
+    // Mostrar configuración de Whisper local SOLO cuando el usuario elige Modelo Local
+    document.getElementById('whisperSection').style.display = cur.id === 'local' ? 'flex' : 'none';
 
-    const active = provs.find(p => p.id === (appState.config.provider || sel)) || cur;
-    document.getElementById('activeProviderDot').className = 'dot ' + (active.logged_in ? 'ok' : (active.installed ? 'warn' : 'err'));
-    document.getElementById('activeProviderText').textContent = `${active.label} · ${active.logged_in ? 'Conectado' : active.auth_label}`;
+    renderModelDropdowns();
+    renderActiveHeaderPill();
   }
 
   function renderQuickChips() {
@@ -1241,11 +1364,13 @@ COUCOU_HTML = r"""<!DOCTYPE html>
 
   function saveSettingsUI() {
     const pid = appState.selectedProvider;
+    const chosenModel = (appState.selectedModels[pid] ?? appState.config['model_' + pid] ?? '').trim();
     const cfg = {
       provider: pid,
-      ['model_' + pid]: document.getElementById('cfgModel').value.trim(),
+      ['model_' + pid]: chosenModel,
       whisper_model: appState.whisperModel,
       whisper_language: appState.whisperLang,
+      silent_record_mode: document.getElementById('cfgSilentRec').checked,
       enable_tray_icon: document.getElementById('cfgTray').checked,
       enable_live_notifications: document.getElementById('cfgLiveNotif').checked,
       enable_notifications: document.getElementById('cfgNotif').checked,
@@ -1262,6 +1387,12 @@ COUCOU_HTML = r"""<!DOCTYPE html>
   window.uiBootstrap = function(payload) {
     appState.config = payload.config || {};
     appState.selectedProvider = appState.config.provider || 'antigravity';
+    appState.selectedModels = {
+      antigravity: appState.config.model_antigravity || '',
+      claude: appState.config.model_claude || '',
+      codex: appState.config.model_codex || '',
+      local: appState.config.model_local || appState.config.ollama_model || '',
+    };
     appState.whisperModel = appState.config.whisper_model || 'base';
     appState.whisperLang = appState.config.whisper_language || 'es';
     appState.env = payload.env || {};
@@ -1273,6 +1404,7 @@ COUCOU_HTML = r"""<!DOCTYPE html>
 
     document.getElementById('headerStatus').textContent = (appState.env.summary_badge || 'Linux') + ' · En línea';
     document.getElementById('onbEnvHint').textContent = `${appState.env.distro_name || 'Linux'} · ${appState.env.desktop_label || 'Desktop'} · Audio ${appState.env.audio_backend || ''}`;
+    document.getElementById('cfgSilentRec').checked = appState.config.silent_record_mode !== false;
     document.getElementById('cfgTray').checked = appState.config.enable_tray_icon !== false;
     document.getElementById('cfgLiveNotif').checked = appState.config.enable_live_notifications !== false;
     document.getElementById('cfgNotif').checked = appState.config.enable_notifications !== false;
@@ -1312,6 +1444,22 @@ COUCOU_HTML = r"""<!DOCTYPE html>
   window.uiToast = function(msg) {
     document.getElementById('onbToast').textContent = msg;
     document.getElementById('settingsToast').textContent = msg;
+  };
+
+  window.uiSetAudioLevel = function(lvl) {
+    const v = Math.max(0.05, Math.min(1.0, Number(lvl) || 0.05));
+    const weights = [0.45, 0.78, 0.68, 1.0, 0.72, 0.85, 0.48];
+    document.querySelectorAll('.eq').forEach(eq => {
+      const bars = eq.querySelectorAll('span');
+      bars.forEach((bar, i) => {
+        const w = weights[i % weights.length];
+        const jitter = 0.82 + 0.36 * Math.abs(Math.sin(performance.now() * 0.015 + i * 1.3));
+        const px = Math.round(4 + Math.min(1, v * w * jitter) * 16);
+        bar.style.animation = 'none';
+        bar.style.height = px + 'px';
+        bar.style.opacity = (0.55 + v * 0.45).toFixed(2);
+      });
+    });
   };
 
   window.uiSetState = function(state, title, subtitle) {
@@ -1586,13 +1734,23 @@ class AssistantWindow(Gtk.ApplicationWindow):
                     daemon=True,
                 ).start()
         elif action == "refresh_providers":
-            threading.Thread(target=self._refresh_providers_async, daemon=True).start()
+            force = bool(data.get("force", False))
+            threading.Thread(target=self._refresh_providers_async, args=(force,), daemon=True).start()
         elif action == "select_provider":
             pid = data.get("provider", "antigravity")
             if pid in PROVIDER_META:
                 self.engine.config["provider"] = pid
                 save_config(self.engine.config)
-                threading.Thread(target=self._refresh_providers_async, daemon=True).start()
+                threading.Thread(target=self._refresh_providers_async, args=(False,), daemon=True).start()
+        elif action == "select_model":
+            pid = data.get("provider", self.engine.active_provider_id())
+            model_id = (data.get("model") or "").strip()
+            if pid in PROVIDER_META:
+                self.engine.config[f"model_{pid}"] = model_id
+                if pid == "local" and model_id:
+                    self.engine.config["ollama_model"] = model_id
+                save_config(self.engine.config)
+                self._toast(f"Modelo guardado: {model_id or 'Por defecto'}")
         elif action == "login_provider":
             pid = data.get("provider", self.engine.active_provider_id())
             ok, msg = self.engine.login_provider(pid)
@@ -1603,17 +1761,18 @@ class AssistantWindow(Gtk.ApplicationWindow):
             pid = data.get("provider", self.engine.active_provider_id())
             _ok, msg = self.engine.logout_provider(pid)
             self._toast(msg)
-            threading.Thread(target=self._refresh_providers_async, daemon=True).start()
+            threading.Thread(target=self._refresh_providers_async, args=(True,), daemon=True).start()
         elif action == "finish_onboarding":
             pid = data.get("provider", "antigravity")
-            local_model = (data.get("local_model") or "").strip()
+            chosen_model = (data.get("model") or data.get("local_model") or "").strip()
             self.engine.config["provider"] = pid
             self.engine.config["onboarding_done"] = True
-            if local_model:
-                self.engine.config["model_local"] = local_model
-                self.engine.config["ollama_model"] = local_model
+            if chosen_model:
+                self.engine.config[f"model_{pid}"] = chosen_model
+                if pid == "local":
+                    self.engine.config["ollama_model"] = chosen_model
             save_config(self.engine.config)
-            threading.Thread(target=self._refresh_providers_async, daemon=True).start()
+            threading.Thread(target=self._refresh_providers_async, args=(False,), daemon=True).start()
             threading.Thread(target=self._refresh_quota_async, daemon=True).start()
             self.set_status("success", "Todo listo", f"Conectado con {self.engine.active_provider_label()}")
             self._schedule_idle_reset(2500)
@@ -1659,8 +1818,8 @@ class AssistantWindow(Gtk.ApplicationWindow):
     def _toast(self, msg: str):
         self._eval_js(f"if(window.uiToast) window.uiToast({json.dumps(msg)});")
 
-    def _refresh_providers_async(self):
-        providers = self.engine.check_providers()
+    def _refresh_providers_async(self, force_refresh: bool = False):
+        providers = self.engine.check_providers(force_refresh=force_refresh)
         self._eval_js(
             f"if(window.uiUpdateProviders) window.uiUpdateProviders({json.dumps(providers, ensure_ascii=False)}, {json.dumps(self.engine.config, ensure_ascii=False)});"
         )
@@ -1720,15 +1879,36 @@ class AssistantWindow(Gtk.ApplicationWindow):
     def _set_pipeline(self, mapping: dict[str, str]):
         self._eval_js(f"if(window.uiSetPipeline) window.uiSetPipeline({json.dumps(mapping)});")
 
+    def _on_audio_level(self, level: float):
+        if self.tray:
+            self.tray.emit_audio_level(level)
+        if self.get_visible():
+            self._eval_js(f"if(window.uiSetAudioLevel) window.uiSetAudioLevel({level:.3f});")
+
     def on_mic_toggle(self):
         self._cancel_idle_reset()
+        voice_mode = self.engine.active_voice_mode()
+        prov_label = self.engine.active_provider_label()
+
+        # Claude Code usa su modo interactivo nativo `/voice` (nunca Whisper local)
+        if not self.engine.is_recording and voice_mode == "harness_interactive":
+            ok, msg = self.engine.open_native_voice()
+            self.set_status("success" if ok else "error", f"Voz nativa · {prov_label}", msg, notify_live=True)
+            self._schedule_idle_reset(3500)
+            return
+
         if not self.engine.is_recording:
             self._eval_js("if(window.uiShowConfirm) window.uiShowConfirm(false);")
-            ok = self.engine.start_recording()
+            ok = self.engine.start_recording(on_level=self._on_audio_level)
             if ok:
                 self._set_pipeline({"record": "active"})
-                self.set_status("recording", "Grabando · 0:00", "Habla ahora y vuelve a pulsar para enviar", notify_live=True)
-                self._sync_tray("recording", "Grabando voz (0:00)", "Vuelve a pulsar Record o Espacio al terminar", short_label="Grabando 0:00", notify_live=False)
+                hint = (
+                    f"Voz directa a {prov_label} · pulsa al terminar"
+                    if voice_mode == "harness_audio"
+                    else "Voz local (Whisper) · pulsa al terminar"
+                )
+                self.set_status("recording", "Grabando · 0:00", hint, notify_live=True)
+                self._sync_tray("recording", "Grabando voz (0:00)", hint, short_label="0:00", notify_live=False)
                 self._start_rec_timer()
             else:
                 self._set_pipeline({"record": "err"})
@@ -1736,8 +1916,15 @@ class AssistantWindow(Gtk.ApplicationWindow):
                 self._schedule_idle_reset()
         else:
             self._stop_rec_timer()
-            self._set_pipeline({"record": "done", "transcribe": "active"})
-            self.set_status("transcribing", "Transcribiendo…", f"Whisper local ({self.engine.config.get('whisper_model', 'base')})", notify_live=True)
+            if self.tray:
+                self.tray.emit_audio_level(0.0)
+            if voice_mode == "harness_audio":
+                # Sin Whisper local: el audio va directo al harness
+                self._set_pipeline({"record": "done", "transcribe": "done", "llm": "active"})
+                self.set_status("thinking", f"Escuchando · {prov_label}", "Procesando tu voz directamente en el harness", notify_live=True)
+            else:
+                self._set_pipeline({"record": "done", "transcribe": "active"})
+                self.set_status("transcribing", "Transcribiendo…", f"Whisper local ({self.engine.config.get('whisper_model', 'base')})", notify_live=True)
             threading.Thread(target=self._process_recorded_audio, daemon=True).start()
 
     def _start_rec_timer(self):
@@ -1758,7 +1945,7 @@ class AssistantWindow(Gtk.ApplicationWindow):
         self._eval_js(
             f"if(window.uiSetState) window.uiSetState('recording', {json.dumps('Grabando · ' + lbl)}, 'Habla ahora y vuelve a pulsar para enviar');"
         )
-        self._sync_tray("recording", f"Grabando voz ({lbl})", "Pulsa Record o Espacio al terminar", short_label=f"Grabando {lbl}", notify_live=False)
+        self._sync_tray("recording", f"Grabando voz ({lbl})", "Pulsa Record o Espacio al terminar", short_label=lbl, notify_live=False)
         return True
 
     def _process_recorded_audio(self):
@@ -1770,6 +1957,12 @@ class AssistantWindow(Gtk.ApplicationWindow):
             self._schedule_idle_reset()
             return
 
+        voice_mode = self.engine.active_voice_mode()
+        if voice_mode == "harness_audio":
+            self._process_harness_audio_pipeline(wav_path)
+            return
+
+        # Solo Modelo Local usa Faster-Whisper
         user_text, stt_ms = self.engine.transcribe_audio(wav_path)
         if not user_text:
             self._set_pipeline({"record": "done", "transcribe": "err"})
@@ -1779,9 +1972,45 @@ class AssistantWindow(Gtk.ApplicationWindow):
 
         steps = [
             {"name": "Captura", "status": "ok", "detail": f"Audio ({self.engine.env.get('recorder')})", "duration_ms": max(0, int((time.monotonic() - rec_start) * 1000) - stt_ms)},
-            {"name": "Transcripción", "status": "ok", "detail": f"Whisper ({self.engine.config.get('whisper_model', 'base')}) → «{user_text}»", "duration_ms": stt_ms},
+            {"name": "Transcripción", "status": "ok", "detail": f"Whisper local ({self.engine.config.get('whisper_model', 'base')}) → «{user_text}»", "duration_ms": stt_ms},
         ]
         self._process_command_pipeline(user_text, source="voice", initial_steps=steps)
+
+    def _process_harness_audio_pipeline(self, wav_path: str):
+        """Envía el audio grabado directo al harness (Antigravity / Codex) sin usar Whisper local."""
+        t_start = time.monotonic()
+        prov_label = self.engine.active_provider_label()
+        steps = [
+            {"name": "Captura", "status": "ok", "detail": f"Audio directo ({self.engine.env.get('recorder')}) → {prov_label}", "duration_ms": 0},
+        ]
+        self._update_interaction_view("Audio de voz…", f"Escuchando en {prov_label}…", "Pensando")
+        llm_res = self.engine.ask_llm_from_audio(wav_path)
+
+        transcript = (llm_res.get("transcript") or "").strip() or "Orden por voz"
+        self.last_user_text = transcript
+        base_entry: dict[str, Any] = {
+            "source": "voice",
+            "user_text": transcript,
+            "provider": llm_res["provider"],
+            "provider_label": llm_res["provider_label"],
+            "model": llm_res["model"],
+            "voice_engine": f"{llm_res['provider']}-native-audio",
+            "usage": llm_res.get("usage") or {},
+            "steps": steps,
+        }
+
+        if not llm_res.get("ok"):
+            steps.append({"name": f"Voz + IA ({prov_label})", "status": "err", "detail": llm_res.get("error", "Error"), "duration_ms": llm_res.get("duration_ms", 0)})
+            self._set_pipeline({"record": "done", "transcribe": "done", "llm": "err"})
+            self.set_status("error", f"Error en {prov_label}", llm_res.get("error", "No se pudo procesar el audio"), notify_live=True)
+            self._update_interaction_view(transcript, "—", llm_res.get("error_kind", "Error"))
+            self._record_and_push({**base_entry, "status": "error", "error": llm_res.get("error", ""), "duration_ms": int((time.monotonic() - t_start) * 1000)})
+            self._schedule_idle_reset(4500)
+            return
+
+        command = (llm_res.get("text") or "").strip()
+        steps.append({"name": f"Voz + IA ({prov_label})", "status": "ok", "detail": f"«{transcript}» · {llm_res['model']} → {command}", "duration_ms": llm_res.get("duration_ms", 0)})
+        self._finalize_llm_command(transcript, command, base_entry, steps, t_start)
 
     def _execute_direct_command(self, label: str, command: str):
         self._cancel_idle_reset()
@@ -1857,7 +2086,9 @@ class AssistantWindow(Gtk.ApplicationWindow):
 
         command = (llm_res.get("text") or "").strip()
         steps.append({"name": f"IA ({prov_label})", "status": "ok", "detail": f"{llm_res['model']} → {command}", "duration_ms": llm_res.get("duration_ms", 0)})
+        self._finalize_llm_command(user_text, command, base_entry, steps, t_start)
 
+    def _finalize_llm_command(self, user_text: str, command: str, base_entry: dict[str, Any], steps: list[dict[str, Any]], t_start: float):
         if command == "CANCELAR":
             self._set_pipeline({"llm": "done", "safety": "err"})
             self.set_status("cancelled", "Orden descartada", "No corresponde a una acción segura", notify_live=True)
@@ -1883,8 +2114,10 @@ class AssistantWindow(Gtk.ApplicationWindow):
             self.set_status("thinking", "Confirmar acción", safety_reason, notify_live=True)
             self._update_interaction_view(user_text, command, "Confirmar")
             self._pending_confirm = {**base_entry, "command": command, "safety_status": "needs_confirm", "safety_reason": safety_reason}
-            if self._is_compact:
+            if self._is_compact or not self.get_visible():
                 self.set_compact_mode(False)
+                self.set_visible(True)
+                self.present()
             self._eval_js(f"if(window.uiShowConfirm) window.uiShowConfirm(true, {json.dumps(safety_reason)});")
             return
 
@@ -1909,7 +2142,9 @@ class AssistantWindow(Gtk.ApplicationWindow):
 
         if res["ok"]:
             self._set_pipeline({"record": "done" if entry.get("source") == "voice" else "", "transcribe": "done" if entry.get("source") == "voice" else "", "llm": "done", "safety": "done", "exec": "done"})
+            echo = user_text.strip()[:18] + ("…" if len(user_text.strip()) > 18 else "")
             self.set_status("success", "Listo", command, notify_live=True)
+            self._sync_tray("success", "Listo", command, short_label=echo or "Listo", notify_live=False)
             self._update_interaction_view(user_text, command, "Completado")
             self.engine.send_notification("Comando ejecutado", f"{user_text}\n→ {command}")
             self.engine.speak_feedback("Listo")

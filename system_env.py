@@ -281,6 +281,50 @@ def build_system_prompt(user_text: str, env: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def build_audio_system_prompt(wav_path: str, env: dict[str, Any]) -> str:
+    """Construye un prompt multimodal para que el propio harness escuche el WAV y devuelva JSON {transcript, command}."""
+    fm_example = f'{env["file_manager_bin"]} "$HOME/Downloads" &' if env.get("file_manager_bin") else 'xdg-open "$HOME/Downloads" &'
+    lines = [
+        f'Eres un asistente de control por voz para Linux ({env["distro_name"]}, escritorio {env["desktop_label"]}, sesión {env["session_type"]}).',
+        f'Escucha el archivo de audio grabado por el usuario en: {wav_path}',
+        "",
+        "Haz dos cosas en un único objeto JSON con las claves exactas `transcript` y `command`:",
+        "1. `transcript`: transcribe exactamente la frase hablada por el usuario (en su idioma original).",
+        "2. `command`: traduce esa orden a un único comando ejecutable de Bash para este equipo.",
+        "",
+        "Herramientas detectadas en este equipo:",
+        f'- Audio ({env["audio_backend"]}): subir `{env["vol_up"]}`, bajar `{env["vol_down"]}`, exacto `{env["vol_set_tpl"].format(pct="50")}`, silenciar `{env["vol_mute"]}`.',
+    ]
+    if env.get("has_playerctl"):
+        lines.append("- Multimedia: `playerctl play-pause`, `playerctl next`, `playerctl previous`.")
+    apps = []
+    if env.get("terminal_cmd"):
+        apps.append(f'terminal `{env["terminal_cmd"]}`')
+    if env.get("file_manager_cmd"):
+        apps.append(f'archivos `{env["file_manager_cmd"]}` (ej. `{fm_example}`)')
+    apps.append('URLs `xdg-open "https://..." &`')
+    if env.get("editor_cmd"):
+        apps.append(f'editor `{env["editor_cmd"]}`')
+    if env.get("monitor_cmd"):
+        apps.append(f'monitor `{env["monitor_cmd"]}`')
+    if env.get("settings_cmd"):
+        apps.append(f'ajustes `{env["settings_cmd"]}`')
+    if env.get("calc_cmd"):
+        apps.append(f'calculadora `{env["calc_cmd"]}`')
+    if env.get("screenshot_cmd"):
+        apps.append(f'captura `{env["screenshot_cmd"]}`')
+    lines.append("- Aplicaciones (añade ` &` al final): " + ", ".join(apps) + ".")
+    lines.extend([
+        "- Sesión: bloquear `loginctl lock-session`, suspender `systemctl suspend`.",
+        "",
+        "Reglas estrictas:",
+        "- Usa $HOME o ~ para rutas de usuario.",
+        "- `command` debe ser una sola línea sin markdown ni bloques de código.",
+        "- Si el audio no tiene voz clara, es charla sin acción de sistema, o pide algo destructivo (rm -rf /, formatear, curl|sh), devuelve `command`: \"CANCELAR\".",
+    ])
+    return "\n".join(lines)
+
+
 # Guardrails reales de seguridad
 _BLOCKED_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?[a-zA-Z]*\s+(/($|\s)|/\*|\$HOME/?($|\s)|~/?($|\s))"), "Intento de borrado recursivo crítico"),

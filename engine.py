@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import array
 import json
+import math
 import os
 import subprocess
 import threading
 import time
 import wave
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from providers import (
     PROVIDER_META,
@@ -17,12 +19,13 @@ from providers import (
     check_provider_status,
     fetch_provider_quota,
     generate_command,
+    generate_command_from_audio,
     launch_native_voice,
     launch_provider_login,
     list_provider_models,
     logout_provider,
 )
-from system_env import build_system_prompt, detect_linux_env, validate_command
+from system_env import build_audio_system_prompt, build_system_prompt, detect_linux_env, validate_command
 from usage_store import UsageStore
 
 USER_CONFIG_DIR = Path.home() / ".config" / "nohandspc"
@@ -44,6 +47,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "enable_notifications": True,
     "enable_live_notifications": True,
     "enable_tray_icon": True,
+    "silent_record_mode": True,
     "custom_shortcut": "<Super>v",
 }
 
@@ -83,6 +87,8 @@ class AssistantEngine:
         self.is_recording = False
         self.record_started_at = 0.0
         self.record_proc: subprocess.Popen | None = None
+        self._record_thread: threading.Thread | None = None
+        self._stop_record_evt = threading.Event()
         self.current_wav = f"/tmp/no_hands_pc_record_{os.getuid()}.wav"
         self._model_lock = threading.Lock()
         self._worker_proc: subprocess.Popen | None = None
@@ -148,6 +154,9 @@ class AssistantEngine:
     def active_provider_label(self) -> str:
         return PROVIDER_META[self.active_provider_id()]["label"]
 
+    def active_voice_mode(self) -> str:
+        return PROVIDER_META[self.active_provider_id()]["voice_mode"]
+
     def active_model(self, provider_id: str | None = None) -> str:
         pid = provider_id or self.active_provider_id()
         val = (self.config.get(f"model_{pid}") or "").strip()
@@ -166,8 +175,8 @@ class AssistantEngine:
                 print("✅ Modelo Whisper listo.")
             return self.whisper_model
 
-    def start_recording(self) -> bool:
-        """Inicia captura de audio (PipeWire pw-record preferido, fallback a arecord)."""
+    def start_recording(self, on_level: Callable[[float], None] | None = None) -> bool:
+        """Inicia captura de audio en streaming PCM para grabar WAV y medir nivel de voz real en vivo."""
         if self.is_recording:
             return False
 
@@ -188,26 +197,93 @@ class AssistantEngine:
             except OSError:
                 pass
 
+        # Streaming PCM crudo s16le 16kHz mono por stdout para calcular nivel RMS en tiempo real
         commands = []
         if self.env.get("recorder") == "pw-record":
-            commands.append(["pw-record", "--channels=1", "--rate=16000", "--format=s16", self.current_wav])
-        commands.append(["arecord", "-f", "S16_LE", "-r", "16000", "-c", "1", self.current_wav])
+            commands.append(["pw-record", "--raw", "--latency=40ms", "--channels=1", "--rate=16000", "--format=s16", "-"])
+        commands.append(["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"])
 
         for argv in commands:
             try:
-                self.record_proc = subprocess.Popen(
+                proc = subprocess.Popen(
                     argv,
-                    stdout=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                 )
+                self.record_proc = proc
                 self.is_recording = True
                 self.record_started_at = time.monotonic()
+                self._stop_record_evt.clear()
+                self._record_thread = threading.Thread(
+                    target=self._record_stream_loop,
+                    args=(proc, self.current_wav, on_level),
+                    daemon=True,
+                )
+                self._record_thread.start()
                 return True
             except FileNotFoundError:
                 continue
             except Exception as e:
                 print(f"Error al iniciar grabador {argv[0]}: {e}")
         return False
+
+    def _record_stream_loop(
+        self,
+        proc: subprocess.Popen,
+        wav_path: str,
+        on_level: Callable[[float], None] | None,
+    ) -> None:
+        chunk_bytes = 1600  # 50 ms a 16 kHz * 2 bytes/muestra
+        smooth_level = 0.0
+        last_emit = 0.0
+        try:
+            with wave.open(wav_path, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                stream = proc.stdout
+                if stream is None:
+                    return
+                while not self._stop_record_evt.is_set():
+                    data = stream.read(chunk_bytes)
+                    if not data:
+                        break
+                    # Alinear a muestra de 2 bytes
+                    if len(data) % 2:
+                        data = data[:-1]
+                    if not data:
+                        continue
+                    wf.writeframes(data)
+
+                    if on_level is not None:
+                        now = time.monotonic()
+                        if now - last_emit >= 0.045:
+                            last_emit = now
+                            samples = array.array("h")
+                            samples.frombytes(data)
+                            if samples:
+                                # Submuestrear x2 para RMS ultrarrápido (<0.05 ms)
+                                n = 0
+                                sq_sum = 0.0
+                                for i in range(0, len(samples), 2):
+                                    s = samples[i]
+                                    sq_sum += s * s
+                                    n += 1
+                                rms = math.sqrt(sq_sum / max(1, n)) / 32768.0
+                                # Compresión logarítmica con piso de ruido suave para voz humana
+                                if rms < 0.004:
+                                    raw_lvl = 0.02
+                                else:
+                                    raw_lvl = min(1.0, max(0.04, (math.log10(rms * 180.0 + 1.0)) / 1.45))
+                                # Ataque rápido, caída fluida
+                                alpha = 0.62 if raw_lvl > smooth_level else 0.30
+                                smooth_level = smooth_level * (1.0 - alpha) + raw_lvl * alpha
+                                try:
+                                    on_level(round(smooth_level, 3))
+                                except Exception:
+                                    pass
+        except Exception as e:
+            print(f"Aviso en stream de audio: {e}")
 
     def recording_elapsed_seconds(self) -> int:
         if not self.is_recording or not self.record_started_at:
@@ -220,16 +296,21 @@ class AssistantEngine:
 
         self.is_recording = False
         self.record_started_at = 0.0
+        self._stop_record_evt.set()
         proc = self.record_proc
         self.record_proc = None
         try:
             proc.terminate()
-            proc.wait(timeout=2)
+            proc.wait(timeout=1.5)
         except Exception:
             try:
                 proc.kill()
             except Exception:
                 pass
+
+        if self._record_thread and self._record_thread.is_alive():
+            self._record_thread.join(timeout=1.5)
+        self._record_thread = None
 
         if os.path.exists(self.current_wav) and os.path.getsize(self.current_wav) > 1000:
             return self.current_wav
@@ -277,6 +358,19 @@ class AssistantEngine:
         prompt = build_system_prompt(user_text, self.env)
         pid = self.active_provider_id()
         return generate_command(prompt, pid, self.config)
+
+    def ask_llm_from_audio(self, wav_file: str) -> dict[str, Any]:
+        """Envía el WAV grabado directamente al harness (Antigravity / Codex) sin usar Whisper local."""
+        try:
+            pid = self.active_provider_id()
+            prompt = build_audio_system_prompt(wav_file, self.env)
+            return generate_command_from_audio(wav_file, prompt, pid, self.config)
+        finally:
+            if wav_file and os.path.exists(wav_file):
+                try:
+                    os.remove(wav_file)
+                except OSError:
+                    pass
 
     def ask_llm(self, user_text: str) -> str:
         res = self.ask_llm_structured(user_text)
@@ -351,14 +445,14 @@ class AssistantEngine:
             }
 
     # Helpers de proveedores y consumo
-    def check_providers(self) -> list[dict[str, Any]]:
-        return check_all_providers(self.config)
+    def check_providers(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+        return check_all_providers(self.config, force_refresh=force_refresh)
 
-    def check_provider(self, provider_id: str | None = None) -> dict[str, Any]:
-        return check_provider_status(provider_id or self.active_provider_id(), self.config)
+    def check_provider(self, provider_id: str | None = None, force_refresh: bool = False) -> dict[str, Any]:
+        return check_provider_status(provider_id or self.active_provider_id(), self.config, force_refresh=force_refresh)
 
-    def get_models(self, provider_id: str | None = None) -> list[str]:
-        return list_provider_models(provider_id or self.active_provider_id(), self.config)
+    def get_models(self, provider_id: str | None = None, force_refresh: bool = False) -> list[dict[str, str]]:
+        return list_provider_models(provider_id or self.active_provider_id(), self.config, force_refresh=force_refresh)
 
     def login_provider(self, provider_id: str) -> tuple[bool, str]:
         return launch_provider_login(provider_id)
