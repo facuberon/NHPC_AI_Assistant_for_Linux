@@ -4,13 +4,19 @@
 ### **Multimodal AI Voice Assistant, Agent Orchestration & Native Linux Top-Bar HUD**
 *Asistente de voz open source para Linux que orquesta harnesses de IA (**Antigravity**, **Claude Code**, **Codex**) o modelos **100% locales**, con guardrails deterministas, observabilidad de consumo y un núcleo holográfico estilo Jarvis en la barra superior.*
 
-[![Python](https://img.shields.io/badge/Python-3.11--3.15-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![Linux](https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://www.kernel.org/)
-[![GTK4](https://img.shields.io/badge/UI-GTK4%20%2F%20Libadwaita%20%2F%20WebKit6-4A90D9?style=for-the-badge&logo=gnome&logoColor=white)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
-[![GNOME](https://img.shields.io/badge/GNOME_Shell-45--51_Cairo_HUD-294172?style=for-the-badge&logo=gnome&logoColor=white)](https://gjs.guide/extensions/)
-[![AI Orchestration](https://img.shields.io/badge/AI-Multimodal_LLMs_%7C_Edge_INT8-F97316?style=for-the-badge)](#-ingeniería-de-ia--ciencia-de-datos-aplicada)
-[![PipeWire](https://img.shields.io/badge/Audio-PipeWire_PCM_Streaming-00979D?style=for-the-badge)](https://pipewire.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-34D399?style=for-the-badge)](#-contribuir-open-source)
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Agentic AI](https://img.shields.io/badge/Agentic_AI-6D28D9?style=for-the-badge)
+![Multimodal LLMs](https://img.shields.io/badge/Multimodal_LLMs-0EA5E9?style=for-the-badge&logo=googlegemini&logoColor=white)
+![Edge AI & Whisper](https://img.shields.io/badge/Edge_AI_%26_Whisper-F97316?style=for-the-badge&logo=huggingface&logoColor=white)
+![Antigravity](https://img.shields.io/badge/Antigravity-8E44AD?style=for-the-badge&logo=google&logoColor=white)
+![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=for-the-badge&logo=anthropic&logoColor=white)
+![Codex](https://img.shields.io/badge/Codex-000000?style=for-the-badge&logo=openai&logoColor=white)
+![Ollama](https://img.shields.io/badge/Ollama-1F2937?style=for-the-badge&logo=ollama&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)
+![GTK4](https://img.shields.io/badge/GTK4-4A86CF?style=for-the-badge&logo=gtk&logoColor=white)
+![GNOME Shell](https://img.shields.io/badge/GNOME_Shell-294172?style=for-the-badge&logo=gnome&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
+![Bash](https://img.shields.io/badge/Bash-4EAA25?style=for-the-badge&logo=gnubash&logoColor=white)
 
 [Instalación](#-instalación-rápida) • [Ingeniería de IA & Datos](#-ingeniería-de-ia--ciencia-de-datos-aplicada) • [Arquitectura](#-arquitectura-del-sistema) • [Conectores](#-conectores-voz-y-modelos-soportados) • [Seguridad](#-seguridad-privacidad--limitaciones) • [Contribuir](#-contribuir-open-source) • [Autor](#-autor--contacto)
 
